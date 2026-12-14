@@ -1,0 +1,9 @@
+{
+ "name": "rickshaw-royale",
+ "version": "1.0.0",
+ "private": true,
+ "description": "3D auto-rickshaw racing for up to eight drivers",
+ "type": "module",
+ "engines": {"node": ">=24"},
+ "scripts": {"start": "node server.mjs","test": "node --test tests/game.test.mjs"}
+}
