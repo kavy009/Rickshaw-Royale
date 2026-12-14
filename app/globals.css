@@ -719,3 +719,179 @@ input {
     gap: 4px;
   }
 }
+.home {
+  background: #090e1a;
+}
+#showroom {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: grab;
+}
+#showroom:active {
+  cursor: grabbing;
+}
+.home:after {
+  content: "";
+  inset: 0;
+  position: absolute;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, #050a14fa 0%, #080e1aeb 20%, transparent 57%),
+    linear-gradient(
+      0deg,
+      #070d19 0%,
+      transparent 23%,
+      transparent 80%,
+      #070d1990
+    );
+}
+.hero {
+  z-index: 1;
+  top: 49%;
+  left: 7%;
+  --size: min(8.95vw, 12.5vh);
+}
+.logo {
+  transform: skew(-10deg) rotate(-3deg);
+  letter-spacing: 0.012em;
+  -webkit-text-stroke: 0.022em #fcf8ee;
+  filter: none;
+  text-shadow:
+    0 0.05em #718398,
+    0.025em 0.095em #040912;
+  color: #fffdf6;
+}
+.logo span {
+  color: var(--y);
+  -webkit-text-stroke: 0.022em var(--y);
+  text-shadow:
+    0 0.04em #cb7407,
+    0.025em 0.09em #050914;
+  font-size: 1.26em;
+}
+.tag {
+  color: #a8e9e7;
+  font: italic 700 clamp(12px, 1.26vw, 20px) Barlow;
+  letter-spacing: 0.18em;
+  margin: 2vh 0 4vh;
+}
+.tag:before,
+.tag:after {
+  color: var(--a);
+  opacity: 0.7;
+}
+.play,
+.play + .play {
+  width: 92%;
+  border-radius: 4px;
+  border: none;
+}
+.play + .play {
+  border: 1px solid #649599;
+  background: #1b3549;
+  box-shadow: 0 4px #081222;
+}
+nav button,
+.icon,
+.bottom button {
+  border: 1px solid #52617588;
+  background: #131f30d9;
+  border-radius: 7px;
+}
+#hud .toot {
+  font: 15px Barlow;
+  min-height: 43px;
+  padding: 6px 12px;
+  color: var(--y);
+}
+#hud .touch button {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.touch button[data-key="16"] {
+  background: #11afa4da;
+  color: #07121e;
+  border: 2px solid #97fff4;
+  font-size: 23px;
+}
+.touch button[data-key="16"].active {
+  background: #adfff6;
+}
+.touch button[data-key="8"] {
+  color: var(--y);
+}
+.touch button[data-key="4"] {
+  border-color: #ef887c;
+}
+@media (max-aspect-ratio: 1/1) {
+  .home:after {
+    background: linear-gradient(
+      #070c1788,
+      transparent 44%,
+      transparent 58%,
+      #07111dc7 72%,
+      #050b12
+    );
+  }
+  .hero {
+    left: 0;
+    top: 12%;
+    bottom: 15%;
+    pointer-events: none;
+  }
+  .hero button {
+    pointer-events: auto;
+  }
+  .logo {
+    top: 0;
+    left: 0;
+    right: 0;
+    font-size: min(12.8vw, 6.7vh);
+    line-height: 0.94;
+  }
+  .tag {
+    margin-bottom: 1.6vh;
+  }
+  .play,
+  .play + .play {
+    width: 78vw;
+    max-width: 440px;
+    height: 6.6vh;
+    font-size: clamp(17px, 2.9vh, 28px);
+  }
+  .touch {
+    gap: 4px;
+  }
+  .touch button {
+    width: 16.6vw;
+    min-width: 0;
+    font-size: 15px;
+  }
+  #hud .toot {
+    position: absolute;
+    top: 66px;
+    right: 0;
+    min-height: 32px;
+    font-size: 12px;
+  }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  .hero {
+    --size: 11vh;
+    left: 7%;
+  }
+  .tag {
+    font-size: 2.5vh;
+  }
+  .touch button {
+    height: 56px;
+    width: 62px;
+  }
+  .gauge {
+    bottom: 73px;
+  }
+}

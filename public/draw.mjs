@@ -1,4 +1,4 @@
-import { paints, curve, item, length, fares } from "./sim.mjs";
+import { cities, paints, curve, item, length, fares } from "./sim.mjs";
 // Right-handed vehicle-local mesh coordinates in metres, y up, +z along track.
 // Software rasterization keeps the same 3D models on browsers without WebGL.
 const { sin, cos, PI, abs, min, max } = Math,
@@ -454,8 +454,17 @@ function prop(type, t) {
     1.08,
   );
 }
+let frequency, origin, angle0, grade, station, city;
+// Project a fixed world-space centreline relative to its tangent at the car.
+function axis(d) {
+  return (
+    -0.0046 *
+    (0.67 * frequency * frequency * sin(d / frequency + city) +
+      0.33 * 97 * 97 * sin(d / 97 + city))
+  );
+}
 function roadX(z) {
-  return -camX + bend * z * z * 0.0023;
+  return -camX + axis(station + z) - origin - grade * z;
 }
 function row(z, y, x) {
   return [roadX(z) + x, y, z + offset];
@@ -469,7 +478,7 @@ function stripe(x, u, y, z, d, color) {
     ...row(d, y, x),
   );
 }
-export function render(canvas, p, drivers, i, m, lite, tm) {
+export function render(canvas, p, drivers, i, m, lite, tm, cam) {
   ctx = canvas.getContext("2d");
   W = canvas.clientWidth;
   H = canvas.clientHeight;
@@ -483,11 +492,18 @@ export function render(canvas, p, drivers, i, m, lite, tm) {
     canvas.height = Math.round(H * scale);
   }
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  offset = 8.45 + (p.boost ? 0.45 : 0);
-  eye = 3.58;
+  offset = 8.72 - (0.78 * (p.v - cam.v)) / 12 + (p.boost ? 0.19 : 0);
+  station = p.z;
+  city = i;
+  frequency = 52 - i * 3;
+  origin = axis(station);
+  grade = axis(station + 0.5) - axis(station - 0.5);
+  const shake = cam.hit * 6;
+  ctx.translate(shake * sin(tm * 0.73), shake * cos(tm * 0.54));
+  eye = 3.58 + 0.15 * (cam.v / 28) + 0.018 * sin(p.z * 1.4);
   F = min(H * 0.94, W * 1.19);
   horizon = H * (W < H ? 0.397 : 0.326);
-  camX = p.x * 5.6 - (p.lean || 0) * 0.56;
+  camX = cam.x;
   bend = curve(p.z, i);
   let light = ["#ffe1b6", "#ccd6de", "#ffdab4", "#cd8eac", "#ffb167"][i];
   sky = ctx.createLinearGradient(0, 0, 0, horizon);
@@ -511,7 +527,10 @@ export function render(canvas, p, drivers, i, m, lite, tm) {
   sun.addColorStop(1, "#ffd68a00");
   ctx.fillStyle = sun;
   ctx.fillRect(0, 0, W, horizon);
-  ctx.fillStyle = i === 4 ? "#43a5af" : "#aa886b";
+  ctx.fillStyle =
+    i === 4 || (i === 1 && Math.floor(p.z / 11) % 52 < 12)
+      ? "#43a5af"
+      : "#aa886b";
   ctx.fillRect(0, horizon, W, H);
   pose(0, 0, 0);
   // Distant towers and domes
@@ -561,10 +580,8 @@ export function render(canvas, p, drivers, i, m, lite, tm) {
     let d = n * 11 - p.z;
     for (let side of [-1, 1]) {
       let j = n + (side === 1 ? 3 : 0);
-      if ((i === 4 && side === 1) || j % 6 === 0 || (i === 3 && j % 2 === 0))
-        add(0, d, () => palm(side * 7.2, 0, j));
-      else add(0, d, () => building(side, j, i));
-      if (!low && j % 4 === 0 && d > 0)
+      add(0, d, () => district(side, j, i, n));
+      if (!low && j % 4 === 0 && d > 0 && (i === 0 || i === 2 || i === 3))
         add(0, d - 1, () => {
           let x = side * 6.62;
           tube(x, 0, 0, 0.27, 0.38, 0.65, "#ab593b", 7);
@@ -618,6 +635,11 @@ export function render(canvas, p, drivers, i, m, lite, tm) {
       });
     }
   }
+  if (i === 0 || i === 2 || i === 1)
+    for (let n = 0; n < 10; n++) {
+      let d = (i === 1 ? 68 + 572 * n : 92 + 392 * n) - p.z;
+      if (d > -3 && d < 145) add(0, d, () => landmark(i));
+    }
   for (let n = Math.floor(p.z / 46) + 1; n * 46 - p.z < 146; n++) {
     let a = item(n, i, m);
     add(a.x * 5.6, a.z - p.z, () => prop(a.type, tm), 0.2 * sin(tm / 330));
@@ -632,26 +654,73 @@ export function render(canvas, p, drivers, i, m, lite, tm) {
       box(0, 4.86, -0.28, 5, 1.96, 0.16, gold);
       text("FINISH", 0, 5.3, -0.4, 1.33, black, 4.4);
     });
+  // Direction boards are fixed to route markers, independent of the camera.
+  const stops = [
+    ["Manek Chowk", "Sabarmati", "Bhadra"],
+    ["Bandra", "Worli", "Marine Drive"],
+    ["Rajpath", "Red Fort", "India Gate"],
+    ["MG Road", "Cubbon Park", "Whitefield"],
+    ["Panjim", "Candolim", "Calangute"],
+  ];
+  for (let j = Math.floor(p.z / 205); j <= Math.floor(p.z / 205) + 1; j++) {
+    let d = j * 205 + 125 - p.z;
+    if (d > 0)
+      add(0, d, () => {
+        box(-6.14, 0, 0, 0.11, 6.1, 0.11, steel);
+        box(-4.69, 4.66, 0, 4.28, 1.59, 0.14, white);
+        box(-4.69, 4.7, -0.086, 4.19, 1.5, 0.064, "#087260");
+        text(cities[i].toUpperCase(), -4.69, 5.69, -0.13, 0.36, white, 3.96);
+        text(stops[i][j % 3], -4.69, 4.96, -0.13, 0.59, white, 3.96);
+      });
+  }
   let labels = [];
   for (let [j, a] of drivers.entries()) {
     let d = a.self ? 0 : (a.display ?? a.p.z) - p.z;
-    if (!a.self && (d < -0.8 || a.stale || a.p.out)) continue;
+    if (!a.self && (d < -2.45 || a.stale || a.p.out)) continue;
     let x = (a.side ?? a.p.x) * 5.6;
-    if (!a.self && d < 6) {
-      let mix = max(0, 1 - p.t / 115);
-      x = x * (1 - mix) + ((j % 3) - 1) * 3.23 * mix;
-      d += mix * (3 + Math.floor(j / 3) * 4);
-    }
     add(
       x,
       d,
       () => {
-        if (!a.self && d < 4 && abs(x - p.x * 5.6) < 2) ctx.globalAlpha = 0.22;
-        auto(paints[a.paint], a.p.z * 3, a.p.boost, a.p.drift, d < 19);
+        if (a.self) {
+          Y += 0.013 * sin(p.z * 2) + 0.005 * sin(tm * 0.04);
+          if (p.drift || (p.brake && p.v > 8))
+            for (let s of [-1, 1])
+              face(
+                "#100f1c88",
+                s * 0.67,
+                0,
+                -1,
+                s * 0.83,
+                0,
+                -1,
+                s * 0.83,
+                0,
+                -4,
+                s * 0.67,
+                0,
+                -4,
+              );
+          if (p.impact > 0.18)
+            for (let j = 0; j < 9; j++) {
+              let x = sin(j * 71) * 1.15;
+              line(
+                x,
+                0.38,
+                -1.49,
+                x * 1.5,
+                0.1 + abs(sin(j * 23 + tm * 0.016)),
+                -2.52,
+                0.025,
+                gold,
+              );
+            }
+        }
+        auto(paints[a.paint], a.p.z * 3, a.p.boost, a.p.brake, d < 19);
         if (!a.self && d > 2 && d < 58)
           labels.push([...point(0, 2.27, 0), a.name]);
       },
-      a.self ? (p.lean || 0) * (p.drift ? 0.39 : 0.19) : bend * d * 0.0044,
+      (a.p.yaw || 0) + bend * d * 0.0044,
     );
   }
   objects.sort((a, b) => b.d - a.d);
@@ -722,4 +791,542 @@ export function preview(el, paint, angle = -0.52) {
   ctx.clearRect(0, 0, W, H);
   pose(0, 0, 6.3, angle);
   auto(paints[paint], 0, false, false);
+}
+
+// Showroom front assembly. All fittings use the same rotating chassis frame.
+function showAuto(col, t) {
+  const dark = "#0e1423",
+    chrome = "#afc9da",
+    warm = "#ffb109";
+  const side = S > 0 ? 1 : -1;
+  const circle = (x, y, z, r, f, axis = false) => {
+    let v = [];
+    for (let j = 0; j < 36; j++) {
+      let a = (j * TAU) / 36;
+      v.push(
+        x + (axis ? 0 : r * cos(a)),
+        y + r * sin(a),
+        z + (axis ? r * cos(a) : 0),
+      );
+    }
+    face(f, ...v);
+  };
+  function tyre(x, y, z, r) {
+    for (let j = 0; j < 18; j++) {
+      let a = PI + (j * PI) / 18,
+        b = a + PI / 18;
+      face(
+        j % 2 ? "#151927" : "#1f2130",
+        x - 0.126,
+        y + r * cos(a),
+        z + r * sin(a),
+        x + 0.126,
+        y + r * cos(a),
+        z + r * sin(a),
+        x + 0.126,
+        y + r * cos(b),
+        z + r * sin(b),
+        x - 0.126,
+        y + r * cos(b),
+        z + r * sin(b),
+      );
+    }
+    for (let [f, c] of [
+      [1, "#080b13"],
+      [0.84, "#293145"],
+      [0.78, dark],
+      [0.65, chrome],
+      [0.58, "#4b5269"],
+      [0.29, chrome],
+      [0.16, dark],
+    ])
+      circle(x + side * 0.127, y, z, r * f, c, true);
+  }
+  tyre(-side * 0.75, 0.343, 0.86, 0.343);
+  box(0, 0.3, 0.14, 1.74, 0.19, 2.2, dark);
+  box(0, 0.45, 0.58, 1.76, 0.56, 1.43, col);
+  box(0, 1, 0.96, 1.75, 1.01, 0.27, dark);
+  box(0, 0.79, 0.52, 1.5, 0.19, 0.56, "#462922");
+  box(0, 0.96, 0.79, 1.51, 0.5, 0.15, "#352329");
+  box(0, 0.6, -0.15, 1.36, 0.38, 0.43, "#141626");
+  box(0, 0.93, 0.07, 1.32, 0.46, 0.135, "#262c39");
+  for (let s of [-1, 1]) {
+    box(s * 0.823, 0.83, 0.45, 0.084, 1.2, 0.084, chrome);
+    box(s * 0.837, 0.85, 0.64, 0.08, 1.2, 0.59, "#181925");
+    box(s * 0.835, 0.99, 0.77, 0.1, 0.066, 0.52, gold);
+    box(s * 0.836, 1.03, 0.78, 0.1, 0.12, 0.54, col);
+    box(s * 0.86, 0.55, 0.1, 0.054, 0.35, 1.15, col);
+    box(s * 0.867, 0.85, 0.1, 0.071, 0.045, 1.2, warm);
+    box(s * 0.862, 0.43, -0.06, 0.08, 0.08, 1.41, chrome);
+    line(s * 0.84, 0.61, 0.27, s * 0.84, 1.06, -0.6, 0.037, chrome);
+    box(s * 0.71, 0.31, -0.6, 0.12, 1.7, 0.1, dark);
+  }
+  tyre(side * 0.78, 0.34, 0.86, 0.34);
+  box(side * 0.845, 0.592, 0.86, 0.22, 0.16, 0.84, col);
+  box(side * 0.915, 0.71, 0.86, 0.12, 0.035, 0.86, "#3ef2be");
+  line(0.06, 1.08, -0.91, 0.06, 1.3, -0.65, 0.06, dark);
+  line(-0.42, 1.29, -0.7, 0.41, 1.29, -0.7, 0.057, chrome);
+  for (let s of [-1, 1]) {
+    face(
+      dark,
+      s * 0.68,
+      1.04,
+      -1.28,
+      s * 0.78,
+      1.08,
+      -0.68,
+      s * 0.83,
+      1.939,
+      -0.46,
+      s * 0.75,
+      1.94,
+      -1.08,
+    );
+    face(
+      "#285675",
+      s * 0.695,
+      1.25,
+      -1.26,
+      s * 0.79,
+      1.25,
+      -0.75,
+      s * 0.82,
+      1.835,
+      -0.6,
+      s * 0.75,
+      1.835,
+      -1.08,
+    );
+    line(s * 0.75, 1.94, -1.06, s * 0.82, 1.94, 1, 0.09, warm);
+  }
+  box(0, 0.54, -0.94, 1.53, 0.65, 0.786, col);
+  box(0, 1.11, -0.93, 1.55, 0.122, 0.83, warm);
+  face(
+    "#111521",
+    -0.777,
+    1.208,
+    -1.36,
+    0.777,
+    1.208,
+    -1.36,
+    0.751,
+    1.97,
+    -1.115,
+    -0.751,
+    1.97,
+    -1.115,
+  );
+  let glass = ctx.createLinearGradient(
+    ...point(0, 2, -1.14),
+    ...point(0, 1.24, -1.31),
+  );
+  glass.addColorStop(0, "#0a1f38");
+  glass.addColorStop(0.6, "#355e7a");
+  glass.addColorStop(1, "#102538");
+  face(
+    glass,
+    -0.715,
+    1.26,
+    -1.365,
+    0.715,
+    1.26,
+    -1.365,
+    0.68,
+    1.906,
+    -1.153,
+    -0.68,
+    1.906,
+    -1.153,
+  );
+  face(
+    "#c0ffff2e",
+    -0.702,
+    1.43,
+    -1.33,
+    -0.37,
+    1.9,
+    -1.16,
+    0.04,
+    1.9,
+    -1.16,
+    -0.58,
+    1.27,
+    -1.38,
+    -0.71,
+    1.27,
+    -1.38,
+  );
+  face(
+    "#99eeff25",
+    -0.41,
+    1.27,
+    -1.38,
+    0.2,
+    1.9,
+    -1.16,
+    0.28,
+    1.9,
+    -1.16,
+    -0.32,
+    1.27,
+    -1.38,
+  );
+  line(-0.24, 1.27, -1.38, 0.22, 1.52, -1.32, 0.02, dark);
+  line(-0.15, 1.29, -1.39, 0.42, 1.6, -1.33, 0.027, dark);
+  box(0, 2.138, -0.03, 1.49, 0.045, 2.02, "#ffdf4b");
+  box(0, 2.055, -0.03, 1.65, 0.086, 2.23, "#ffcd22");
+  box(0, 1.906, -0.03, 1.78, 0.16, 2.36, warm);
+  face(
+    "#ffcc28",
+    -0.89,
+    1.91,
+    -1.215,
+    0.89,
+    1.91,
+    -1.215,
+    0.78,
+    2.15,
+    -1.106,
+    -0.78,
+    2.15,
+    -1.106,
+  );
+  for (let j = 0; j < 12; j++)
+    box(
+      j * 0.13 - 0.714,
+      1.865 - 0.046 * abs(sin(j * 0.86)),
+      -1.189,
+      0.08,
+      0.094,
+      0.065,
+      j % 2 ? "#fb6430" : gold,
+    );
+  box(0, 1.908, -1.18, 1.68, 0.032, 0.12, dark);
+  box(0, 2.15, -0.95, 0.63, 0.215, 0.23, dark);
+  box(0, 2.17, -1.079, 0.575, 0.169, 0.025, gold);
+  text("T A X I", 0, 2.194, -1.097, 0.126, dark, 0.52);
+  box(0, 1.16, -1.35, 1.54, 0.039, 0.03, "#ffdb51");
+  box(0, 1.1, -1.35, 1.52, 0.031, 0.03, chrome);
+  box(0, 0.56, -1.345, 1.51, 0.072, 0.05, "#172235");
+  for (let s of [-1, 1]) {
+    line(s * 0.7, 1.33, -1.33, s * 0.978, 1.56, -1.17, 0.032, chrome);
+    box(s * 0.97, 1.48, -1.18, 0.194, 0.269, 0.082, dark);
+    box(s * 0.97, 1.514, -1.226, 0.174, 0.2, 0.036, "#2f414e");
+    box(s * 0.97, 1.64, -1.245, 0.183, 0.038, 0.02, "#759ba7");
+    box(s * 0.672, 0.79, -1.364, 0.104, 0.26, 0.051, dark);
+    box(s * 0.672, 0.813, -1.406, 0.081, 0.199, 0.035, "#ff7b12");
+    box(s * 0.672, 0.92, -1.432, 0.072, 0.075, 0.015, "#ffdd79");
+    for (let [r, f] of [
+      [0.192, dark],
+      [0.166, chrome],
+      [0.145, "#faab2d"],
+      [0.135, "#fff5ae"],
+      [0.113, "#fffffb"],
+    ])
+      circle(0.407 * s, 0.878, -1.386, r, f);
+    let [x, y] = point(0.407 * s, 0.878, -1.386),
+      a = (F * 0.516) / Z;
+    let glow = ctx.createRadialGradient(x, y, 0, x, y, a);
+    glow.addColorStop(0, "#fffccc99");
+    glow.addColorStop(1, "#ffb22000");
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - a, y - a, 2 * a, 2 * a);
+  }
+  box(0, 1.015, -1.403, 0.534, 0.132, 0.064, dark);
+  text("RR  •  017", 0, 1.037, -1.447, 0.096, gold, 0.46);
+  tyre(0, 0.367, -1.329, 0.367);
+  for (let j = 0; j < 10; j++) {
+    let a = -1.22 + j * 0.2,
+      b = a + 0.2;
+    face(
+      tint(col, 1.24 + j * 0.027),
+      -0.205,
+      0.37 + 0.48 * cos(a),
+      -1.33 + 0.48 * sin(a),
+      0.205,
+      0.37 + 0.48 * cos(a),
+      -1.33 + 0.48 * sin(a),
+      0.205,
+      0.37 + 0.48 * cos(b),
+      -1.33 + 0.48 * sin(b),
+      -0.205,
+      0.37 + 0.48 * cos(b),
+      -1.33 + 0.48 * sin(b),
+    );
+  }
+  line(side * 0.166, 0.365, -1.33, side * 0.166, 0.92, -1.29, 0.073, chrome);
+}
+export function showroom(canvas, paint, tm, angle) {
+  ctx = canvas.getContext("2d");
+  W = canvas.clientWidth;
+  H = canvas.clientHeight;
+  if (!W || !H) return;
+  const scale = min(1.6, devicePixelRatio, 2090 / W);
+  if (
+    canvas.width !== Math.round(W * scale) ||
+    canvas.height !== Math.round(H * scale)
+  ) {
+    canvas.width = Math.round(W * scale);
+    canvas.height = Math.round(H * scale);
+  }
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const portrait = W / H <= 1,
+    s = min(H * (portrait ? 0.124 : 0.208), W * (portrait ? 0.244 : 0.148));
+  let cx = W * (portrait ? 0.53 : 0.713),
+    cy = H * (portrait ? 0.464 : 0.5),
+    base = cy + s * 1.03;
+  ctx.save();
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, s * 3.8);
+  glow.addColorStop(0, "#395d83");
+  glow.addColorStop(0.44, "#183248");
+  glow.addColorStop(1, "#080f1b");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+  let deck = cy + 0.34 * s;
+  for (let j = -14; j < 15; j++) {
+    const x = cx + j * s * 0.615;
+    ctx.fillStyle = "#050c194d";
+    ctx.fillRect(x, 0, s * 0.018, deck);
+    if (j % 3 === 0) {
+      ctx.fillStyle = "#101c2d";
+      ctx.fillRect(x, 0, s * 0.17, deck);
+      ctx.fillStyle = "#091626";
+      ctx.fillRect(x + s * 0.033, 0, s * 0.03, deck);
+    }
+  }
+  function neon(x, y, x2, y2, f, n) {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = f;
+    ctx.lineWidth = s * n;
+    ctx.shadowBlur = s * 0.16;
+    ctx.shadowColor = f;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+  for (let u of [-1, 1]) {
+    for (let j = 0; j < 3; j++) {
+      const x = cx + u * s * (1.67 + j * 0.31);
+      neon(
+        x,
+        deck,
+        x + u * s * 1.1,
+        deck - s * 2.4,
+        u < 0 ? "#50efe2" : "#feb532",
+        0.052,
+      );
+    }
+    neon(
+      cx + u * s * 0.4,
+      cy - 1.44 * s,
+      cx + u * s * 1.57,
+      cy - 1.44 * s,
+      "#d0ffff",
+      0.028,
+    );
+  }
+  const floor = ctx.createLinearGradient(0, deck, 0, H);
+  floor.addColorStop(0, "#273748");
+  floor.addColorStop(0.5, "#0f1d2a");
+  floor.addColorStop(1, "#040b15");
+  ctx.fillStyle = floor;
+  ctx.fillRect(0, deck, W, H - deck);
+  for (let j = -18; j < 18; j++)
+    neon(cx + j * s * 0.25, deck, cx + j * s * 2.28, H, "#65809642", 0.006);
+  for (let j = 1; j < 9; j++) {
+    let y = deck + s * 0.048 * j * j;
+    neon(0, y, W, y, "#8298ac44", 0.006);
+  }
+  function oval(x, y, w, h, color) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, w, h, 0, 0, TAU);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  oval(cx, base + s * 0.07, 2.15 * s, 0.505 * s, "#060d18");
+  oval(cx, base, 2.15 * s, 0.5 * s, "#5b7182");
+  oval(cx, base, 2.12 * s, 0.486 * s, "#132132");
+  oval(cx, base, 1.99 * s, 0.45 * s, "#56efdf");
+  oval(cx, base, 1.964 * s, 0.437 * s, "#213345");
+  oval(cx, base, 1.72 * s, 0.39 * s, "#19273a");
+  oval(cx, base, 1.48 * s, 0.34 * s, "#080e16");
+  ctx.translate(cx - W / 2 + s * 0.1, 0);
+  horizon = cy - 0.26 * s;
+  F = s * 6.85;
+  eye = 1.47;
+  pose(0, 0.008 * sin(tm / 360), 7.65, 0.601 + 0.118 * sin(tm / 2600) + angle);
+  showAuto(paints[paint], tm);
+  ctx.restore();
+}
+
+function banyan(x, n) {
+  tube(x, 0, 0, 0.28, 0.21, 5, "#674635", 6);
+  for (let j = 0; j < 5; j++) {
+    const dx = x + 1.25 * sin(j * 2 + n),
+      dz = 1.2 * cos(j * 2 + n),
+      h = 3.7 + 0.5 * j;
+    tube(dx, h, dz, 1, 1.68, 1.5, "#176047", 7);
+    tube(dx, h + 1.49, dz, 1.68, 0.48, 1.28, j % 2 ? "#439651" : "#368058", 7);
+  }
+}
+function dome(x, h, r, f) {
+  tube(x, h, 0, r * 0.88, r, 0.43 * r, f, 12);
+  tube(x, h + 0.42 * r, 0, r, r * 0.66, 0.44 * r, f, 12);
+  tube(x, h + 0.85 * r, 0, r * 0.66, 0.06 * r, 0.57 * r, f, 12);
+  tube(x, h + 1.36 * r, 0, 0.066, 0.039, 0.62 * r, gold, 6);
+}
+function landmark(i) {
+  if (i === 1) {
+    for (let s of [-1, 1]) {
+      box(6.73 * s, 0, 0, 0.8, 23, 1.1, "#c2d5e3");
+      for (let j = 1; j <= 6; j++)
+        for (let d of [-1, 1])
+          line(
+            s * 6.73,
+            13 + j * 1.55,
+            0,
+            s * 6.41,
+            0.84,
+            j * 4 * d,
+            0.068,
+            "#e3e7de",
+          );
+    }
+    box(0, 11, 0, 13.5, 0.66, 1.06, "#d2dde3");
+    return;
+  }
+  const red = i === 2 ? "#c98a55" : "#b96746",
+    sand = i === 2 ? "#f4c583" : "#f7b576";
+  for (let s of [-1, 1]) {
+    const x = s * 7.66;
+    box(x, 0, 0, 3.27, 9.8, 3.6, red);
+    box(x, 0, 0, 3.61, 0.83, 3.94, sand);
+    for (let j = 0; j < 4; j++)
+      box(s * (6.05 - j * 0.23), 6.81 + j * 0.52, 0, 0.64, 0.57, 3.5, red);
+    box(x, 7.64, 0, 3.6, 0.29, 4, sand);
+    if (i === 0) {
+      box(x, 9.95, 0, 2.57, 0.28, 2.4, red);
+      for (let u of [-1, 1]) box(x + 0.83 * u, 10, 0, 0.26, 1.42, 0.26, sand);
+      dome(x, 11.33, 1.53, sand);
+    }
+  }
+  box(0, 8.77, 0, 18.8, 1.73, 3.8, red);
+  box(0, 10.48, 0, 19.6, 0.38, 4.2, sand);
+  if (i === 2) {
+    box(0, 10.87, 0, 10.7, 1.66, 3.63, red);
+    box(0, 12.51, 0, 11.54, 0.47, 4, sand);
+    text("INDIA", 0, 11.21, -1.92, 1.06, "#723e26");
+  } else for (let j = -8; j <= 8; j++) box(j, 10.84, 0, 0.46, 0.49, 3, red);
+  text(
+    i === 2 ? "KARTAVYA PATH" : "TEEN DARWAJA",
+    0,
+    9.1,
+    -1.99,
+    0.89,
+    white,
+    9,
+  );
+}
+function district(side, j, i, n) {
+  let x = side * 10.84,
+    u = side * 7.52;
+  if (i === 0) {
+    building(side, j, 0);
+    return;
+  }
+  if (i === 4) {
+    if (side === 1) {
+      box(6.46, 0.24, 0, 0.16, 0.154, 11.2, "#e8c695");
+      if (j % 4 !== 1) palm(7.95, 0, j);
+      if (j % 6 === 1) {
+        face("#faf1cb", 19, 0, 0, 19, 7.3, 0, 23, 0, 0);
+        box(19, 0.02, 0, 9, 0.95, 1.66, "#ef6636");
+      }
+      return;
+    }
+    let col = ["#fcbe48", "#f2edda", "#53c0bd", "#d15847"][j % 4];
+    box(x, 0, 0, 6.6, 4.57, 8.5, col);
+    for (let q of [-1, 1]) {
+      face(
+        "#a63b2a",
+        x - 3.58,
+        4.57,
+        4.57 * q,
+        x + 3.58,
+        4.57,
+        4.57 * q,
+        x + 3.58,
+        6.52,
+        0,
+        x - 3.58,
+        6.52,
+        0,
+      );
+      face(col, u, 4.56, 4.35 * q, u, 6.47, 0, u, 4.56, 0);
+      box(u, 1, 2.4 * q, 0.3, 2, 1.4, white);
+      box(u - side * 0.15, 1.07, 2.4 * q, 0.17, 1.86, 1.26, "#125457");
+    }
+    box(u, 0, 0, 0.38, 3, 1.43, "#633523");
+    if (j % 4 === 1) {
+      box(x, 0, 0, 3.4, 9, 3.4, white);
+      dome(x, 9, 1.8, "#e6be9e");
+      box(x, 11.1, 0, 0.12, 2, 0.12, white);
+      box(x, 12.3, 0, 1.27, 0.14, 0.14, white);
+    }
+    return;
+  }
+  if (i === 2) {
+    if (j % 3 === 0) {
+      banyan(side * 7.93, j);
+      return;
+    }
+    let h = 4 + (j % 3) * 1.05;
+    box(x, 0, 0, 6.57, h, 10.9, "#b95437");
+    box(x, h, 0, 6.8, 0.31, 11, "#efae72");
+    for (let k = -4; k <= 4; k += 2) {
+      box(u, h, k, 0.62, 0.91, 1.14, "#c76944");
+      box(u, 1.26, k, 0.32, 2.11, 0.92, "#7f3828");
+      box(u - side * 0.22, 3.25, k, 0.66, 0.23, 1.44, "#ecab77");
+    }
+    if (j % 5 === 0) {
+      tube(x, 0, 0, 3.5, 3, 10, "#b74a36");
+      dome(x, 10, 2.6, "#e6ab79");
+    }
+    return;
+  }
+  if (i === 1 && n % 52 < 12) {
+    if (side === -1 && n % 4 === 0)
+      box(-48, 0, 0, 12, 14 + (n % 9), 11, "#667991");
+    box(6.18 * side, 0, 0, 0.4, 0.91, 11.04, "#b6bac0");
+    box(6.18 * side, 0.79, 0, 0.42, 0.12, 11.05, "#f9d098");
+    return;
+  }
+  if (i === 3 && j % 3 === 0) {
+    banyan(side * 7.84, j);
+    return;
+  }
+  const h = 9 + (j % 5) * 3.4,
+    col = i === 1 ? "#91a4b4" : "#21324e",
+    light = i === 3 ? "#8ff3ff" : "#c4d4dc";
+  box(x, 0, 0, 6.44, h, 10.66, col);
+  for (let y = 2; y < h - 1; y += 3.4) {
+    box(u, y, 0, 0.42, 2.32, 10.3, i === 3 ? "#254b70" : "#526878");
+    box(x, y, -5.4, 6.01, 2.32, 0.18, i === 3 ? "#384568" : "#394b59");
+    if (!low && Z < 60)
+      for (let k = -4; k <= 4; k += 2) {
+        box(u - side * 0.22, y, k, 0.13, 2.32, 0.09, col);
+        if (i === 3 && Math.floor(j + y + k) % 3 === 0)
+          box(u - side * 0.225, y, k + 0.75, 0.07, 1.9, 1.19, "#ffba66");
+      }
+    box(u, y + 2.25, 0, 0.6, 0.2, 10.6, light);
+  }
+  box(u, 3.7, -4, 2.19, 1.14, 0.29, i === 1 ? "#194679" : "#853993");
+  text(i === 3 ? "TECH" : "LOCAL", u, 3.96, -4.18, 0.59, white, 1.94);
+  if (i === 3 && side === -1) {
+    box(-6.65, 0, 0, 0.74, 6, 0.89, "#756c83");
+    box(-6.46, 5.9, 0, 3.7, 0.83, 11.1, "#9d96ae");
+    box(-6.46, 6.52, 0, 3.9, 0.15, 11.1, "#d663ff");
+  }
 }

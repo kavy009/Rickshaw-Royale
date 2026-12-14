@@ -1,4 +1,4 @@
-import { initial, tick, fares, limit, length } from "./sim.mjs";
+import { grid, advance, fares, limit, length } from "./sim.mjs";
 const num = (v, h) => (Number.isInteger(v) && v >= 0 && v <= h ? v : 0);
 export async function handle(db, b, now) {
   const q = (sql, ...args) => db.prepare(sql).bind(...args);
@@ -18,7 +18,7 @@ export async function handle(db, b, now) {
         await q(
           "SELECT name,score FROM records WHERE map=? AND mode=? ORDER BY score DESC LIMIT 10",
           map,
-          mode,
+          mode + 10,
         ).all()
       ).results,
     };
@@ -71,7 +71,7 @@ export async function handle(db, b, now) {
       name,
       paint,
       now,
-      JSON.stringify(initial()),
+      JSON.stringify({ moves: "", level: num(b.level ?? 1, 2) }),
       code,
       code,
       op === "solo" ? now : now + 3500,
@@ -135,9 +135,9 @@ export async function handle(db, b, now) {
     );
   }
   if (op === "leave") {
-    if (!r.start || r.start > now)
+    if (!r.start || r.start > now + 3200)
       await q("DELETE FROM racers WHERE id=?", id).run();
-    else await q("UPDATE racers SET seen=0 WHERE id=?", id).run();
+    else await q("UPDATE racers SET seen=? WHERE id=?", now - 15000, id).run();
     return { ok: true };
   }
   if (!r.start) {
@@ -164,61 +164,122 @@ export async function handle(db, b, now) {
       r.start = (await getRoom()).start;
     }
   }
-  let p = JSON.parse(me.state);
+
+  // Inputs are append-only. One shared checkpoint covers the whole grid,
+  // so both sides of a collision resolve on exactly the same simulation step.
+  const state = JSON.parse(me.state);
+  if (typeof state.moves !== "string") return err("Please start a new race");
+  const frame = r.start
+    ? Math.max(0, Math.min(limit(mode), Math.floor((now - r.start) * 0.03) + 4))
+    : 0;
+  const from = num(b.from, 3600);
   if (
-    !p.done &&
-    r.start &&
-    now >= r.start &&
+    frame &&
     typeof b.keys === "string" &&
-    /^[0-9a-f]{1,3600}$/.test(b.keys)
+    /^[0-9a-v]{1,3600}$/.test(b.keys) &&
+    from <= state.moves.length
   ) {
-    const until = Math.min(limit(mode), Math.floor((now - r.start) * 0.03) + 4);
-    let n = p.t - num(b.from, 3600);
-    if (n >= 0 && now - r.start < (r.quick === 2 ? 850000 : 140000)) {
-      while (n < b.keys.length && p.t < until && !p.done)
-        tick(p, parseInt(b.keys[n++], 16), map, mode);
-    }
+    state.moves += b.keys.slice(
+      state.moves.length - from,
+      Math.max(0, frame - from),
+    );
   }
-  const saved = await q(
-    "UPDATE racers SET seen=?,state=?,finish=? WHERE id=? AND state=?",
-    now,
-    JSON.stringify(p),
-    p.done ? 1 : 0,
-    id,
-    me.state,
-  ).run();
-  if (
-    saved.meta.changes &&
-    p.done &&
-    !me.finish &&
-    (fares(mode) || (p.z >= length(map) && !p.out))
-  ) {
-    await q(
-      "INSERT OR IGNORE INTO records VALUES(?,?,?,?,?)",
+  const checkpoint = "match:" + code;
+  const commands = [
+    q(
+      "UPDATE racers SET seen=?,state=? WHERE id=? AND state=?",
+      now,
+      JSON.stringify(state),
       id,
-      map,
-      mode,
-      me.name,
-      fares(mode) ? p.cash : -p.t,
-    ).run();
-  }
-  const rows = (
-    await q(
-      "SELECT rowid as slot,id=? as self,name,paint,state,seen FROM racers WHERE code=? ORDER BY rowid",
+      me.state,
+    ),
+    q(
+      "SELECT rowid as slot,id=? as self,name,paint,state,seen,finish FROM racers WHERE code=? ORDER BY rowid",
       id,
       code,
-    ).all()
-  ).results;
+    ),
+    q("SELECT state FROM racers WHERE id=?", checkpoint),
+  ];
+  const [, list, prior] = await db.batch(commands);
+  const rows = list.results.map((a) => ({ ...a, ...JSON.parse(a.state) }));
+  const priorState = prior.results[0]?.state;
+  let { cars, t } = priorState
+    ? JSON.parse(priorState)
+    : { cars: grid(), t: 0 };
+  const level = r.quick === 2 ? rows[0].level : 1;
+  let upto = frame;
+  rows.forEach((a, j) => {
+    if (!cars[j].done && now - a.seen < 8500)
+      upto = Math.min(upto, a.moves.length);
+  });
+  const old = t;
+  while (t < upto) {
+    advance(
+      cars,
+      rows.map((a) => parseInt(a.moves[t] || "0", 32)),
+      map,
+      mode,
+      level,
+    );
+    t++;
+  }
+  if (t > old && r.quick !== 2) {
+    const next = JSON.stringify({ cars, t });
+    if (priorState)
+      await q(
+        "UPDATE racers SET state=?,seen=? WHERE id=? AND state=?",
+        next,
+        now,
+        checkpoint,
+        priorState,
+      ).run();
+    else
+      await q(
+        "INSERT OR IGNORE INTO racers VALUES(?,?,?,?,?,?,0)",
+        checkpoint,
+        checkpoint,
+        "",
+        0,
+        now,
+        next,
+      ).run();
+  }
+  const self = rows.findIndex((a) => a.self);
+  if (self < 0) return err("Room expired");
+  const p = cars[self];
+  if (p.done && !me.finish) {
+    let ops = [q("UPDATE racers SET finish=1 WHERE id=?", id)];
+    if (fares(mode) || (p.z >= length(map) && !p.out))
+      ops.push(
+        q(
+          "INSERT OR IGNORE INTO records VALUES(?,?,?,?,?)",
+          id,
+          map,
+          mode + 10,
+          me.name,
+          fares(mode) ? p.cash : -p.t,
+        ),
+      );
+    await db.batch(ops);
+  }
   return {
     now,
     start: r.start,
     code,
     map,
     mode,
-    players: rows.map(({ state, seen, ...a }) => ({
-      ...a,
-      p: JSON.parse(state),
-      stale: now - seen > 6500,
+    cars,
+    t,
+    ack: rows[self].moves.length,
+    players: rows.map(({ slot, name, paint, self, seen, moves }, j) => ({
+      slot,
+      name,
+      paint,
+      self,
+      p: cars[j],
+      stale: now - seen > 8500,
+      inputs: moves.slice(t, t + 120),
+      last: moves[t - 1] || "0",
     })),
   };
 }

@@ -1,10 +1,8 @@
 # Rickshaw Royale
 
- 
-[Play Rickshaw Royale](https://rickshaw-royale.assuredteal4.chatgpt.site)
 A free, no-install 3D auto-rickshaw racer for desktop and mobile. Choose Ahmedabad, Mumbai, Delhi, Bengaluru or Goa and race in a grid of eight. Solo, public matchmaking and private rooms share the same driving model.
 
-![Rickshaw Royale](public/poster.webp)
+[Play Rickshaw Royale](https://rickshaw-royale.assuredteal4.chatgpt.site)
 
 ## Run locally
 
@@ -14,7 +12,7 @@ Run `node --test tests/game.test.mjs` to exercise the simulation, race rooms, re
 
 ## Drive
 
-The auto accelerates automatically. Steer with A/D or arrows, hold Space for boost, and hold S or Down while turning to drift. Escape opens the race menu. On phones use the on-screen buttons. Only solo play pauses. Opponents are non-contact. Race around cones and slicks, collect CHAI for boost, green chevrons for a sprint, and green + for instant recovery.
+Hold W or Up to accelerate. Release to coast. Use H to honk. On a touchscreen press Gas. Steer with A/D or arrows, hold Space for boost, and hold S or Down while turning to drift. Escape opens the race menu. On phones use the on-screen buttons. Only solo play pauses. Body contact transfers momentum. Rear impacts cost speed and side impacts can push you across the road. Race around cones and slicks, collect CHAI for boost, green chevrons for a sprint, and green + for instant recovery.
 
 - Street Race rewards the fastest finish before the two-minute limit.
 - Fare Frenzy awards cash for IN pickups followed by OUT deliveries within 90 seconds. VIP doubles the next fare. A collision breaks the streak.
@@ -25,6 +23,6 @@ Use Multiplayer to join a quick match or host a room. Invite friends with the fi
 
 ## Engineering
 
-The browser projects 3D geometry in software with Canvas 2D as its raster target. The game uses a fixed 30 Hz physics step and a separate animation loop. Both simulation copies must match. The server replays time-bounded input sequences and calculates records from simulated state. Opponents are interpolated from periodic HTTP updates, so connections with high latency may show delayed positions. This is casual competition. Guest identities and automation are not cheat-proof.
+The browser projects 3D geometry in software with Canvas 2D as its raster target. The game uses a fixed 30 Hz physics step and a separate animation loop. Both simulation copies must match. The server replays time-bounded input sequences and calculates records from simulated state. A shared server checkpoint validates inputs for the entire field. Clients predict movement between HTTP updates, so connections with high latency may show delayed positions. This is casual competition. Guest identities and automation are not cheat-proof.
 
-The hosted API uses Workers and D1. The portable Node server uses the same game, race handler and SQL schema through a small SQLite adapter. For high traffic add edge rate limiting, monitoring, load tests and a dedicated real-time room service. The bundled Anton and Barlow fonts have their respective licenses in public. The title illustration was generated for this game. In-race graphics and audio are procedural.
+The hosted API uses Workers and D1. The portable Node server uses the same game, race handler and SQL schema through a small SQLite adapter. For high traffic add edge rate limiting, monitoring, load tests and a dedicated real-time room service. The bundled Anton and Barlow fonts have their respective licenses in public. The rotating showroom, city scenery and sounds are generated at runtime. Interact with the page to start audio. The manual-throttle leaderboard is separate from legacy times.

@@ -18,7 +18,10 @@ export function connect(path = ":memory:") {
           return {
             first: () => s.get(...args),
             all: () => ({ results: s.all(...args) }),
-            run: () => ({ meta: s.run(...args) }),
+            run: () =>
+              s.columns().length
+                ? { results: s.all(...args) }
+                : { meta: s.run(...args) },
           };
         },
       };
