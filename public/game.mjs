@@ -8,10 +8,11 @@ import {
   length,
   fares,
   grid,
+  traffic,
   advance,
   clamp,
 } from "./sim.mjs";
-import { render, preview, showroom } from "./draw.mjs";
+import { render, preview, showroom, minimap } from "./draw.mjs";
 const $ = (id) => document.getElementById(id),
   root = $("game");
 const paths = {
@@ -57,6 +58,7 @@ let pref = {
   map: 0,
   mode: 0,
   sound: true,
+  ambience: true,
   music: false,
   low: false,
   xp: 0,
@@ -105,6 +107,7 @@ const clock = (t) =>
   ("0" + Math.floor(((t % 30) * 100) / 30)).slice(-2);
 const score = (x, m = mode) => (fares(m) ? "₹" + x : clock(-x));
 const level = () => 1 + Math.floor(pref.xp / 250);
+let street, cityBed, weather, passGain, passMotor, passNoise, panner, hornWave;
 let bus,
   track,
   grit,
@@ -124,7 +127,19 @@ function sound() {
       g.connect(parent);
       return g;
     };
-    bus = node(audio.destination);
+    let limiter = audio.createDynamicsCompressor();
+    limiter.threshold.value = -12;
+    limiter.ratio.value = 5;
+    limiter.knee.value = 9;
+    limiter.connect(audio.destination);
+    bus = node(limiter);
+    const harmonics = new Float32Array([
+      0, 0.69, 0.51, 1, 0.56, 0.38, 0.49, 0.16, 0.065, 0.083, 0.047,
+    ]);
+    hornWave = audio.createPeriodicWave(
+      new Float32Array(harmonics.length),
+      harmonics,
+    );
     bus.gain.value = pref.sound ? 0.69 : 0;
     track = node(bus);
     gain = node(bus);
@@ -146,11 +161,11 @@ function sound() {
     rumble = oscillator("square", filter, 0.17);
     let lfo = oscillator("sine", engine.frequency, 2.6);
     lfo.frequency.value = 19;
-    noiseBuffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+    noiseBuffer = audio.createBuffer(1, audio.sampleRate * 4, audio.sampleRate);
     const v = noiseBuffer.getChannelData(0);
     for (let j = 0; j < v.length; j++) v[j] = Math.random() * 2 - 1;
-    const hiss = (f) => {
-      let g = node(bus),
+    const hiss = (f, out = bus) => {
+      let g = node(out),
         b = audio.createBufferSource(),
         lp = audio.createBiquadFilter();
       lp.type = "bandpass";
@@ -163,6 +178,16 @@ function sound() {
     };
     wind = hiss(610);
     grit = hiss(2050);
+    street = node(bus);
+    cityBed = hiss(142, street);
+    weather = hiss(2450, street);
+    panner = audio.createStereoPanner
+      ? audio.createStereoPanner()
+      : audio.createGain();
+    panner.connect(street);
+    passGain = node(panner);
+    passMotor = oscillator("triangle", passGain, 1);
+    passNoise = hiss(860, panner);
     bgmTimer = setInterval(musicLoop, 65);
   }
   if (audio.state === "suspended") audio.resume().catch(() => {});
@@ -176,7 +201,7 @@ function mix() {
     0.024,
   );
   track.gain.setTargetAtTime(
-    pref.music && !race?.paused ? (race?.playing ? 0.42 : 0.77) : 0,
+    pref.music && !race?.paused ? (race?.playing ? 0.62 : 0.77) : 0,
     audio.currentTime,
     0.035,
   );
@@ -212,7 +237,7 @@ function musicLoop() {
   mix();
   if (!pref.sound || !pref.music || document.hidden || race?.paused) return;
   const driving = race?.playing && !race?.p.done,
-    step = driving ? 0.121 : 0.147;
+    step = driving ? [0.124, 0.118, 0.12, 0.115, 0.131][map] : 0.147;
   nextBeat = Math.max(nextBeat, audio.currentTime);
   while (nextBeat < audio.currentTime + 0.18) {
     let j = beat % 16,
@@ -227,13 +252,69 @@ function musicLoop() {
     if (j % 4 === 2 || j === 15) note(0, 0.052, 0.043, "noise", at, track);
     if ([0, 3, 6, 10, 12, 14].includes(j))
       note(root * (j === 6 ? 1.5 : 1), 0.29, 0.19, "triangle", at, track);
-    const pitch = [0, 0, 7, 12, 0, 10, 7, 0, 3, 0, 5, 7, 0, 3, 0, 5][j];
-    if (pitch || j === 0) {
-      let f =
-        220 *
-        2 ** (((bar === 3 ? 7 - pitch : pitch) + (driving ? 12 : 0)) / 12);
-      note(f, 0.29, 0.084, "triangle", at, track, f * 0.995);
-      note(f * 2, 0.12, 0.025, "sine", at, track);
+    // Eight-bar call and response over low drum bends and a soft drone.
+    if (j === 0) {
+      note(root * 2, step * 18, 0.086, "sine", at, track);
+      note(root * 3.004, step * 17, 0.052, "sine", at, track);
+    }
+    if ([0, 5, 8, 11, 14].includes(j)) {
+      note(
+        j === 5 ? 385 : 241,
+        0.195,
+        0.145,
+        "sine",
+        at,
+        track,
+        j === 5 ? 268 : 108,
+      );
+      note(752, 0.091, 0.038, "triangle", at, track, 486);
+    }
+    const phrase = (Math.floor(beat / 64) + map) % 2;
+    const pitch = (
+      phrase
+        ? [
+            7,
+            null,
+            null,
+            10,
+            12,
+            null,
+            15,
+            null,
+            null,
+            12,
+            10,
+            null,
+            7,
+            null,
+            null,
+            5,
+          ]
+        : [
+            0,
+            null,
+            3,
+            null,
+            null,
+            5,
+            7,
+            null,
+            12,
+            null,
+            null,
+            10,
+            7,
+            null,
+            3,
+            null,
+          ]
+    )[j];
+    if (pitch !== null) {
+      const f =
+        220 * 2 ** ((pitch + (bar === 3 ? -2 : bar === 2 ? 5 : 0)) / 12);
+      note(f, 0.49, 0.102, "triangle", at, track, f * 0.994);
+      note(f * 2, 0.213, 0.03, "sine", at, track);
+      note(f, 0.325, 0.031, "sine", at + step * 3, track);
     }
     beat++;
     nextBeat += step;
@@ -241,7 +322,7 @@ function musicLoop() {
 }
 function quiet() {
   if (!audio) return;
-  for (let g of [gain, grit, wind])
+  for (let g of [gain, grit, wind, street])
     g.gain.setTargetAtTime(0, audio.currentTime, 0.026);
 }
 function driveSound(p, paused) {
@@ -255,6 +336,7 @@ function driveSound(p, paused) {
       (p.v % 10) * 3.2 +
       (p.gas ? 16 : 0) +
       (p.boost ? 18 : 0);
+  streetSound(p, t);
   engine.frequency.setTargetAtTime(rpm, t, 0.075);
   whine.frequency.setTargetAtTime(rpm * 2.015, t, 0.065);
   rumble.frequency.setTargetAtTime(rpm * 0.5, t, 0.052);
@@ -273,15 +355,114 @@ function driveSound(p, paused) {
 function blip(hz = 520, len = 0.08, vol = 0.055) {
   note(hz, len, vol, "triangle");
 }
+// A pair of diaphragm horns. Pressure builds rapidly, the two fundamentals
+// settle at different rates, and the metal bell rings out after release.
+let lastToot = -1;
+function toot(at, root, vol, duration, output) {
+  for (const ratio of [1, 1.238]) {
+    const o = audio.createOscillator(),
+      g = audio.createGain(),
+      f = root * ratio;
+    o.setPeriodicWave(hornWave);
+    o.frequency.setValueAtTime(f * 0.905, at);
+    o.frequency.exponentialRampToValueAtTime(f * 1.009, at + 0.026);
+    o.frequency.exponentialRampToValueAtTime(f * 0.992, at + duration);
+    o.frequency.exponentialRampToValueAtTime(f * 0.91, at + duration + 0.06);
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(vol, at + 0.014);
+    g.gain.linearRampToValueAtTime(vol * 0.8, at + duration);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + duration + 0.088);
+    o.connect(g).connect(output);
+    o.start(at);
+    o.stop(at + duration + 0.095);
+  }
+}
 function horn() {
-  if (!audio) return;
-  for (let f of [392, 494])
-    note(f, 0.4, 0.083, "sawtooth", audio.currentTime, bus, f * 0.97);
+  if (!audio || !pref.sound || race?.paused || race?.p.done) return;
+  const t = audio.currentTime;
+  if (t - lastToot < 0.41) return;
+  lastToot = t;
+  toot(t, 413, 0.19, 0.127, bus);
+  toot(t + 0.203, 407, 0.177, 0.256, bus);
+  toot(t + 0.353, 407, 0.02, 0.24, bus);
+}
+function streetSound(p, t) {
+  if (!street) return;
+  street.gain.setTargetAtTime(pref.ambience ? 0.85 : 0, t, 0.12);
+  if (!pref.ambience || !pref.sound || document.hidden) return;
+  cityBed.gain.setTargetAtTime(0.165 + 0.031 * Math.sin(t * 0.56), t, 0.3);
+  weather.gain.setTargetAtTime(
+    map === 1 ? 0.056 : map === 4 ? 0.041 * (1.1 + Math.sin(t * 0.87)) : 0.008,
+    t,
+    0.2,
+  );
+  let dz = Infinity,
+    side = 0,
+    v = 0;
+  const near = traffic(p.z, p.t, map, 23, 42);
+  for (const a of near) {
+    if (!a.v) continue;
+    if (Math.abs(a.z - p.z) < Math.abs(dz)) {
+      dz = a.z - p.z;
+      side = a.x - p.x;
+      v = a.v;
+    }
+    if (
+      a.z > p.z + 8 &&
+      a.z < p.z + 21 &&
+      a.id !== race.tooted &&
+      Math.abs(a.x - p.x) < 0.4 &&
+      t > (race.nextBeep || 0)
+    ) {
+      toot(t, 324 + map * 14, 0.041, 0.21, street);
+      race.tooted = a.id;
+      race.nextBeep = t + 4;
+    }
+  }
+  for (const a of race.players) {
+    if (a.self || a.stale || a.p.done) continue;
+    if (Math.abs(a.p.z - p.z) < Math.abs(dz)) {
+      dz = a.p.z - p.z;
+      side = a.p.x - p.x;
+      v = a.p.v;
+    }
+  }
+  if (panner.pan)
+    panner.pan.setTargetAtTime(clamp(side * 1.3, -0.95, 0.95), t, 0.075);
+  const range = 1 / (1 + (dz / 8) ** 2);
+  passNoise.gain.setTargetAtTime(
+    range * (0.012 + Math.abs(p.v - v) * 0.006),
+    t,
+    0.068,
+  );
+  passMotor.frequency.setTargetAtTime(
+    (78 + v * 2.48) * (1 + ((p.v - v) * Math.tanh(dz * 0.37)) / 340),
+    t,
+    0.046,
+  );
+  passGain.gain.setTargetAtTime(0.095 * range, t, 0.082);
+  if (t > (race.nextStreet ??= t + 1.2)) {
+    const k = (race.ambStep = (race.ambStep || 0) + 1);
+    if (k % 3 === 1 && (map === 4 || map === 3 || map === 0)) {
+      for (let j = 0; j < 3; j++)
+        note(1760 - j * 190, 0.107, 0.018, "sine", t + j * 0.145, street, 2420);
+    } else if (k % 4 === 2 && (map === 1 || map === 4)) {
+      for (const hz of [139, 208])
+        note(hz, 1.8, 0.049, "triangle", t, street, hz * 0.96);
+    } else {
+      toot(t, [285, 359, 310, 445][k % 4], 0.021, 0.15, street);
+      if (k % 2) toot(t + 0.231, 359, 0.014, 0.24, street);
+    }
+    race.nextStreet = t + 4.25 + ((k * 7) % 5);
+  }
 }
 function fx(event) {
   if (!audio) return;
   const t = audio.currentTime;
-  if (event.endsWith("!")) {
+  if (event.startsWith("Braking")) {
+    note(810, 0.3, 0.105, "triangle", t, bus, 308);
+    note(0, 0.27, 0.111, "noise", t, bus);
+  } else if (event.endsWith("!")) {
     note(155, 0.42, 0.5, "triangle", t, bus, 30);
     note(0, 0.245, 0.22, "noise");
     note(342, 0.11, 0.21, "square", t, bus, 67);
@@ -413,7 +594,7 @@ const desc = () =>
     "Race in two crews of four. Pick up at IN, deliver at OUT. Highest combined fares in 90 seconds wins.",
   ][mode];
 const hint =
-  "<p>Hold W or ↑ to accelerate. Steer with A/D or ←/→. Hold Space for boost. Brake with S or ↓ while turning to drift.</p>";
+  "<p>Hold W or ↑ to accelerate. Tap the map or press M for gaps. Steer with A/D or ←/→. Hold Space for boost. Brake with S or ↓ while turning to drift.</p>";
 function setup() {
   panel(
     "setup",
@@ -506,6 +687,7 @@ function settings() {
     [
       ["sound", "Sound"],
       ["music", "Music"],
+      ["ambience", "City sounds"],
       ["low", "Low graphics"],
     ]
       .map(([a, t]) => button(a, t + " • " + (pref[a] ? "On" : "Off")))
@@ -519,7 +701,7 @@ function help() {
     "help",
     "How to play",
     hint +
-      "<p>On touchscreens hold Gas with your right thumb and steer with your left. Release to coast. Boost needs throttle. Press H to honk.</p><h3>Drive smart</h3><p>Avoid cones, slicks and road edges. Side contact knocks you off line. Braking early helps avoid rear-end collisions. Drifting and blue CHAI pickups refill boost. Green » gives a 2.5-second sprint. A green + gives instant speed and a full tank.</p><h3>Earn fares</h3><p>Drive through IN and then OUT. VIP doubles your next fare. Keep a clean streak for bonuses. In Last Auto, beat each distance target before the clock hits zero.</p>" +
+      "<p>On touchscreens hold Gas with your right thumb and steer with your left. Release to coast. Boost needs throttle. Press H to honk.</p><h3>Drive smart</h3><p>Your yellow arrow points toward the finish. Numbers match the other drivers. Orange shapes mark traffic and animals. Tap the map or press M for names and distances.</p><p>Steer around taxis, cars, cows and dogs. Avoid cones, slicks and road edges. Side contact knocks you off line. Braking early helps avoid rear-end collisions. Drifting and blue CHAI pickups refill boost. Green » gives a 2.5-second sprint. A green + gives instant speed and a full tank.</p><h3>Earn fares</h3><p>Drive through IN and then OUT. VIP doubles your next fare. Keep a clean streak for bonuses. In Last Auto, beat each distance target before the clock hits zero.</p>" +
       button("setup", "Choose race", "primary"),
   );
 }
@@ -574,7 +756,9 @@ function quit() {
 }
 function action(a) {
   sound();
+  if (a === "horn") return horn();
   blip();
+  if (a === "radar") return toggleRadar();
   if (a === "home") return home();
   if (a === "quit") return quit();
   if (a === "setup") return setup();
@@ -625,7 +809,7 @@ function action(a) {
         : document.documentElement.requestFullscreen()
     ).catch(() => notice("Fullscreen unavailable"));
   }
-  if (["sound", "music", "low"].includes(a)) {
+  if (["sound", "music", "ambience", "low"].includes(a)) {
     pref[a] = !pref[a];
     save();
     return view === "settings" ? settings() : home();
@@ -649,7 +833,7 @@ function action(a) {
       .writeText(location.origin + "/?room=" + race.code)
       .then(() => notice("Invite link copied"))
       .catch(() => notice("Share code " + race.code));
-  if (a === "horn") return horn();
+
   if (a === "pause") return pause();
   if (a === "resume") return resume();
   if (a === "again") return enter(race.solo ? "solo" : "quick");
@@ -805,7 +989,7 @@ async function sync(r, start = false) {
           r.lastImpact = r.p.bumps;
           r.flash = "Contact!";
           r.until = Date.now() + 620;
-          r.camera.hit = 0.72;
+
           fx("Contact!");
         }
         if (previous && !r.p.done) {
@@ -868,7 +1052,54 @@ function lobby(r) {
           "primary wide",
         )
       : "<p>Waiting for host…</p>";
-  if ($("launch").innerHTML !== content) $("launch").innerHTML = content;
+  // Comparing serialized HTML replaced the Start button every poll because
+  // the browser normalizes tag whitespace. Keep the live button in place.
+  if (r.launchContent !== content) {
+    $("launch").innerHTML = content;
+    r.launchContent = content;
+  }
+}
+function toggleRadar() {
+  if (!race?.playing || !$("gaps")) return;
+  const board = $("gaps");
+  board.hidden = !board.hidden;
+  $("radar").parentElement.setAttribute("aria-expanded", String(!board.hidden));
+}
+function updateRadar(r) {
+  const p = r.p;
+  minimap($("radar"), r.players, p, map, mode);
+  if ($("gaps").hidden) return;
+  $("gaps").innerHTML =
+    '<div class="legend">▶ You &nbsp; • &nbsp; Orange = traffic</div>' +
+    r.players
+      .slice()
+      .sort((a, b) => b.p.z - a.p.z)
+      .map((a) => {
+        const dz = Math.round(a.p.z - p.z);
+        const gap = a.self
+          ? "YOU"
+          : a.stale
+            ? "OFFLINE"
+            : a.p.out
+              ? "OUT"
+              : a.p.done
+                ? "FINISH"
+                : (dz > 0 ? "+" : "") + dz + " m";
+        return (
+          '<div class="gap' +
+          (a.self ? " me" : "") +
+          '"><i style="border-color:' +
+          paints[a.paint] +
+          '">' +
+          (r.players.indexOf(a) + 1) +
+          "</i><span>" +
+          clean(a.name) +
+          "</span><b>" +
+          gap +
+          "</b></div>"
+        );
+      })
+      .join("");
 }
 function begin(r) {
   view = "race";
@@ -879,7 +1110,7 @@ function begin(r) {
   r.cars = grid();
   r.p = r.cars[r.index];
   r.sim = r.confirmed = 0;
-  r.camera = { x: r.p.x * 5.6, v: 0 };
+
   r.players.forEach((a, j) => (a.p = r.cars[j]));
   for (let j = r.players.length; j < 8; j++)
     r.players.push({
@@ -891,10 +1122,17 @@ function begin(r) {
     });
   r.players.forEach((a, j) => (a.team = j % 2));
   root.innerHTML =
-    '<canvas id="road"></canvas><div id="hud"><div class="top"><div class="stat" id="pos"></div><div id="progress"></div><div class="stat" id="timer"></div>' +
+    '<canvas id="road"></canvas><div id="hud"><div class="top"><div class="stat" id="pos"></div><div id="navstrip"><div id="progress"></div>' +
+    button(
+      "radar",
+      '<canvas id="radar"></canvas>',
+      "radarbtn",
+      'aria-label="Minimap and driver gaps" aria-expanded="false" title="Show driver gaps (M)"',
+    ) +
+    '</div><div class="stat" id="timer"></div>' +
     button("horn", "Horn", "toot") +
     ico("pause", "pause", "Race menu") +
-    '</div><div id="count"></div><div id="flash"></div><div class="gauge"><div class="stat" id="speed"></div><div class="stat" id="boost"></div></div><div class="touch">' +
+    '</div><div id="gaps" hidden></div><div id="count"></div><div id="flash"></div><div class="gauge"><div class="stat" id="speed"></div><div class="stat" id="boost"></div></div><div class="touch">' +
     [1, 2, 8, 4, 16]
       .map(
         (x, j) =>
@@ -953,6 +1191,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (!race?.playing || race.paused || race.p.done) return;
+  if (e.code === "KeyM" && !e.repeat) toggleRadar();
   if (e.code === "KeyH" && !e.repeat) horn();
   if (keymap[e.code]) {
     e.preventDefault();
@@ -1013,8 +1252,6 @@ function frame(r, tm) {
     if (count) blip(count === "GO!" ? 950 : 460, 0.28, 0.11);
   }
 
-  const stepTime = Math.min(0.08, (tm - (r.prev || tm)) / 1000);
-  r.prev = tm;
   while (r.keys.length < target) r.keys += key.toString(32);
   while (r.sim < target) {
     const inputs = r.players.slice(0, r.humans).map((a, j) => {
@@ -1031,7 +1268,7 @@ function frame(r, tm) {
     if (r.sim > (r.audible || 0)) {
       if (p.bumps > before) {
         event = "Contact!";
-        r.camera.hit = 1;
+
         r.lastImpact = p.bumps;
       }
       if (event) {
@@ -1042,20 +1279,32 @@ function frame(r, tm) {
       r.audible = r.sim;
     }
   }
-  const cam = r.camera;
-  cam.x += (p.x * 5.6 * 0.74 - cam.x) * (1 - Math.exp(-stepTime * 6));
-  cam.v += (p.v - cam.v) * (1 - Math.exp(-stepTime * 4));
-  cam.hit = Math.max(0, (cam.hit || 0) - stepTime * 3.5);
   if (p.boost && !r.wasBoost && audio)
     note(180, 0.38, 0.083, "triangle", audio.currentTime, bus, 810);
   r.wasBoost = p.boost;
   driveSound(p, r.paused);
   if (!r.lastDraw || tm - r.lastDraw > (pref.low ? 31 : 13)) {
     r.lastDraw = tm;
-    render($("road"), p, r.players, map, mode, pref.low, tm, r.camera);
+    // Interpolate the fractional tick for fluid travel on 60/120 Hz screens.
+    const dt = p.done ? 0 : clamp(elapsed * 0.001 - target / 30, 0, 1 / 30);
+    const drawCars = r.players.map((a) => ({
+      ...a,
+      display: a.p.z + (a.p.done ? 0 : a.p.v * dt),
+      side: clamp(a.p.x + a.p.vx * dt, -0.975, 0.975),
+    }));
+    render(
+      $("road"),
+      { ...p, z: p.z + p.v * dt, t: p.t + dt * 30 },
+      drawCars,
+      map,
+      mode,
+      pref.low,
+      tm,
+    );
   }
   if (!r.hud || tm - r.hud > 80) {
     r.hud = tm;
+    updateRadar(r);
     let place =
       r.players
         .slice()
@@ -1102,22 +1351,27 @@ function frame(r, tm) {
       "</small>";
     $("boost").innerHTML =
       Math.round(p.b) + "%<small>Chai boost</small>" + bar(p.b);
+    const hazard = traffic(p.z, p.t, map, 0, Math.max(23, p.v * 1.85)).find(
+      (a) => Math.abs(a.x - p.x) < a.width + 0.08 && a.z > p.z + 3,
+    );
     $("flash").textContent =
       !p.gas && p.v < 1 && !p.done && elapsed >= 0
         ? "Hold W / ↑ or Gas"
         : now < r.until
           ? r.flash
-          : p.drift
-            ? "Drift"
-            : p.boost
-              ? "Boost!"
-              : Math.abs(p.x) > 0.91
-                ? "Back to road"
-                : elapsed < 3700 && elapsed >= 680
-                  ? fares(mode)
-                    ? "IN → OUT"
-                    : "Hold W / ↑ or Gas"
-                  : "";
+          : hazard && p.v > 6
+            ? hazard.kind + " ahead"
+            : p.drift
+              ? "Drift"
+              : p.boost
+                ? "Boost!"
+                : Math.abs(p.x) > 0.91
+                  ? "Back to road"
+                  : elapsed < 3700 && elapsed >= 680
+                    ? fares(mode)
+                      ? "IN → OUT"
+                      : "Hold W / ↑ or Gas"
+                    : "";
   }
   if (!p.done && r.ended) {
     r.ended = 0;

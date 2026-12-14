@@ -895,3 +895,213 @@ nav button,
     bottom: 73px;
   }
 }
+
+/* Centre the strip between the gauges, with room for each numbered marker. */
+#navstrip {
+  flex: 1;
+  min-width: 0;
+  max-width: min(49vw, 620px);
+  display: grid;
+  gap: 5px;
+}
+#progress {
+  max-width: none;
+  font-size: 14px;
+  line-height: 1.15;
+}
+#progress .track {
+  height: 3px;
+  margin-top: 3px;
+}
+#hud .radarbtn {
+  min-height: 0;
+  width: 100%;
+  height: 54px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1px solid #0a1629;
+  translate: none;
+}
+#radar {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+#gaps {
+  position: absolute;
+  top: calc(max(3vh, env(safe-area-inset-top)) + 92px);
+  left: 2.5%;
+  background: #081426f5;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: 13px Barlow;
+  width: 210px;
+  text-shadow: none;
+  z-index: 1;
+  pointer-events: none;
+}
+.legend {
+  color: #ffcc68;
+  margin-bottom: 5px;
+  font-size: 11px;
+}
+.gap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 0;
+}
+.gap i {
+  width: 19px;
+  height: 19px;
+  border: 2px solid;
+  border-radius: 50%;
+  font: 12px/15px Barlow;
+  text-align: center;
+}
+.gap b {
+  margin-left: auto;
+  color: #a8c6df;
+}
+.gap.me,
+.gap.me b {
+  color: var(--y);
+}
+@media (max-width: 700px), (max-aspect-ratio: 1/1) {
+  .top {
+    align-items: center;
+    gap: 5px;
+  }
+  #navstrip {
+    max-width: none;
+    display: block;
+  }
+  #hud .radarbtn {
+    position: absolute;
+    top: 65px;
+    left: 0;
+    width: calc(100% - 65px);
+    height: 47px;
+  }
+  #hud .toot {
+    position: absolute;
+    right: 0;
+    top: 65px;
+    min-height: 46px;
+    padding: 0 9px;
+    font-size: 13px;
+  }
+  #gaps {
+    top: calc(max(3vh, env(safe-area-inset-top)) + 120px);
+  }
+  #pos,
+  #timer {
+    font-size: clamp(13px, 4.2vw, 20px);
+    padding: 7px;
+  }
+  #progress {
+    font-size: 12px;
+  }
+  #flash {
+    top: max(23%, 145px);
+    width: max-content;
+    max-width: 88%;
+  }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  #hud .radarbtn {
+    height: 39px;
+    position: static;
+    width: 100%;
+  }
+  #hud .toot {
+    position: static;
+    min-height: 39px;
+  }
+  #navstrip {
+    display: grid;
+    gap: 3px;
+  }
+  #progress {
+    font-size: 12px;
+  }
+  #progress .track {
+    display: none;
+  }
+  #gaps {
+    top: 72px;
+    font-size: 11px;
+    width: 173px;
+    padding: 5px 8px;
+  }
+  .gap {
+    padding: 1px 0;
+  }
+  #flash {
+    top: 24%;
+    font-size: 13px;
+  }
+  #hud .stat {
+    font-size: 15px;
+    padding: 6px;
+  }
+  #hud .stat small {
+    font-size: 9px;
+  }
+}
+.gap span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.gap b,
+.gap i {
+  flex: none;
+}
+@media (min-width: 1080px) and (min-aspect-ratio: 1/1) {
+  #pos {
+    margin-right: auto;
+  }
+  #navstrip {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(43vw, 620px);
+  }
+  .top {
+    gap: 14px;
+    min-height: 81px;
+  }
+}
+@media (orientation: portrait) {
+  #gaps:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-template-rows: auto repeat(4, 22px);
+    column-gap: 14px;
+    width: 95%;
+    font-size: 11px;
+    padding: 7px 9px;
+  }
+  #gaps .legend {
+    grid-column: 1/-1;
+    margin-bottom: 3px;
+  }
+  .gap {
+    gap: 4px;
+    padding: 1px 0;
+  }
+  #gaps:not([hidden]) ~ #flash {
+    top: calc(max(3vh, env(safe-area-inset-top)) + 245px);
+    font-size: 13px;
+  }
+}
+@media (orientation: portrait) and (max-height: 700px) {
+  #gaps:not([hidden]) ~ #flash {
+    display: none;
+  }
+}

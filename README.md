@@ -14,6 +14,12 @@ Run `node --test tests/game.test.mjs` to exercise the simulation, race rooms, re
 
 Hold W or Up to accelerate. Release to coast. Use H to honk. On a touchscreen press Gas. Steer with A/D or arrows, hold Space for boost, and hold S or Down while turning to drift. Escape opens the race menu. On phones use the on-screen buttons. Only solo play pauses. Body contact transfers momentum. Rear impacts cost speed and side impacts can push you across the road. Race around cones and slicks, collect CHAI for boost, green chevrons for a sprint, and green + for instant recovery.
 
+The camera stays centred as you steer between lanes. Watch for moving taxis and cars, plus cows and dogs near the curb. The rickshaw brakes and diverts if you get too close to an animal. Pedestrians stay on the pavement.
+
+Read the minimap from left to right. The yellow arrow is you. Markers ahead of you appear on the right, with extra space for nearby rivals. The upper lane is the left side of the road. Numbers match each driver's nameplate. Orange rectangles mark vehicles and triangles mark animals. Tap the map or press M to see names and signed distances in metres. Positive numbers mean the driver is ahead.
+
+Press H or tap Horn for a double honk. Settings lets you toggle the music and city sounds separately. The browser activates audio on your first interaction.
+
 - Street Race rewards the fastest finish before the two-minute limit.
 - Fare Frenzy awards cash for IN pickups followed by OUT deliveries within 90 seconds. VIP doubles the next fare. A collision breaks the streak.
 - Last Auto checks a rising distance target every 15 seconds.

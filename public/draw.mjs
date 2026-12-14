@@ -1,9 +1,9 @@
-import { cities, paints, curve, item, length, fares } from "./sim.mjs";
+import { cities, paints, traffic, item, length, fares } from "./sim.mjs";
 // Right-handed vehicle-local mesh coordinates in metres, y up, +z along track.
 // Software rasterization keeps the same 3D models on browsers without WebGL.
 const { sin, cos, PI, abs, min, max } = Math,
   TAU = PI * 2;
-let ctx, W, H, F, horizon, eye, offset, camX, bend, sky, low;
+let ctx, W, H, F, horizon, eye, offset, sky, low;
 let X = 0,
   Y = 0,
   Z = 0,
@@ -454,20 +454,158 @@ function prop(type, t) {
     1.08,
   );
 }
-let frequency, origin, angle0, grade, station, city;
-// Project a fixed world-space centreline relative to its tangent at the car.
-function axis(d) {
-  return (
-    -0.0046 *
-    (0.67 * frequency * frequency * sin(d / frequency + city) +
-      0.33 * 97 * 97 * sin(d / 97 + city))
+// Compact city cabs and hatchbacks. Wheels are driven by distance travelled.
+function cab(a, i) {
+  const taxi = a.kind === "taxi",
+    body = taxi
+      ? i === 1
+        ? "#29293a"
+        : "#ffb218"
+      : ["#ee514b", "#f5eddb", "#5e96bb", "#8acda4"][a.variant];
+  const roof = taxi ? gold : body,
+    window = "#284054";
+  face("#14132077", ...ring(0.14, 0.01, 0, 1.18, 2.38));
+  for (const side of [-1, 1]) {
+    for (const end of [-1, 1]) wheel(side * 0.835, end * 1.26, 0.337, a.z * 3);
+    box(side * 0.93, 0.92, 0.65, 0.24, 0.14, 0.16, body);
+  }
+  box(0, 0.24, 0, 1.77, 0.26, 3.92, black);
+  box(0, 0.42, 0, 1.86, 0.54, 3.82, body);
+  box(0, 0.96, -0.23, 1.71, 0.52, 2.49, window);
+  box(0, 1.48, -0.25, 1.74, 0.095, 2.59, roof);
+  for (const s of [-1, 1]) {
+    for (const d of [-1.45, -0.19, 0.96])
+      box(s * 0.849, 0.96, d, 0.045, 0.52, 0.09, body);
+    box(s * 0.912, 0.79, -0.82, 0.044, 0.044, 0.27, steel);
+    box(s * 0.912, 0.79, 0.4, 0.044, 0.044, 0.27, steel);
+    box(s * 0.71, 0.69, -1.926, 0.406, 0.19, 0.058, "#fa3738");
+    box(s * 0.818, 0.71, -1.965, 0.134, 0.099, 0.02, "#ffd391");
+    box(s * 0.72, 0.34, -1.955, 0.21, 0.052, 0.028, "#ed3530");
+  }
+  box(0, 0.98, -1.5, 1.63, 0.455, 0.028, "#304e66");
+  face(
+    "#a5d3db69",
+    -0.78,
+    1.412,
+    -1.52,
+    -0.56,
+    1.412,
+    -1.52,
+    -0.11,
+    1.044,
+    -1.52,
+    -0.37,
+    1.044,
+    -1.52,
   );
+  box(0, 1.445, -1.53, 0.53, 0.042, 0.023, "#ff5555");
+  box(0, 0.556, -1.935, 0.597, 0.17, 0.035, taxi ? gold : white);
+  text(
+    ["GJ 01", "MH 02", "DL 03", "KA 05", "GA 07"][i],
+    0,
+    0.583,
+    -1.965,
+    0.124,
+    black,
+    0.51,
+  );
+  if (taxi) {
+    box(0, 1.58, -0.32, 0.78, 0.26, 0.34, black);
+    text("TAXI", 0, 1.602, -0.504, 0.211, gold, 0.6);
+    for (const s of [-1, 1]) box(s * 0.933, 0.56, 0, 0.025, 0.105, 3.72, gold);
+  }
 }
-function roadX(z) {
-  return -camX + axis(station + z) - origin - grade * z;
+function animal(a, time) {
+  const dog = a.kind === "dog",
+    size = dog ? 0.55 : 1,
+    h = dog ? 0.88 : 1.05,
+    fur = dog ? "#bc7044" : a.variant === 1 ? "#985136" : "#f4dfb9",
+    spot = dog ? "#f5d29f" : "#6c4136",
+    walk = sin(time * (dog ? 10 : 4) + a.id) * min(1, abs(a.dir) * 2);
+  const b = (x, y, z, w, hh, l, col) =>
+    box(x * size, y * size, z * size, w * size, hh * size, l * size, col);
+  const rod = (x, y, z, u, v, d, w, c) =>
+    line(
+      x * size,
+      y * size,
+      z * size,
+      u * size,
+      v * size,
+      d * size,
+      w * size,
+      c,
+    );
+  face("#17141e55", ...ring(0, 0.022, 0, 0.48 * size, 1.19 * size));
+  for (const s of [-1, 1])
+    for (const end of [-1, 1]) {
+      let step = walk * s * end * 0.19;
+      rod(
+        s * 0.21,
+        h - 0.2,
+        end * 0.5,
+        s * 0.21,
+        0.09,
+        end * 0.5 + step,
+        0.134,
+        fur,
+      );
+      b(s * 0.21, 0.04, end * 0.5 + step, 0.155, 0.115, 0.19, black);
+    }
+  b(0, h - 0.39, 0, 0.618, dog ? 0.46 : 0.68, 1.42, fur);
+  b(0, h - 0.28, -0.33, 0.63, 0.41, 0.39, spot);
+  b(0, h - 0.14, 0.61, 0.437, 0.541, 0.42, fur);
+  b(0, h + 0.177, 0.707, 0.49, 0.42, 0.483, fur);
+  b(0, h + 0.15, 0.99, 0.385, 0.236, 0.245, spot);
+  b(0, h + 0.235, 1.123, 0.275, 0.09, 0.066, black);
+  for (const s of [-1, 1]) {
+    b(s * 0.247, h + 0.41, 0.84, 0.049, 0.073, 0.074, black);
+    b(s * 0.299, h + 0.476, 0.589, 0.19, dog ? 0.25 : 0.12, 0.145, spot);
+    if (!dog)
+      rod(s * 0.147, h + 0.53, 0.65, s * 0.225, h + 0.824, 0.61, 0.075, white);
+  }
+  rod(0, h, -0.69, 0, h + (dog ? 0.37 : -0.47), -0.89, 0.062, fur);
+  rod(
+    0,
+    h + (dog ? 0.37 : -0.47),
+    -0.89,
+    0,
+    h + (dog ? 0.59 : -0.69),
+    dog ? -1.21 : -0.91,
+    0.084,
+    spot,
+  );
+  if (!dog) {
+    b(0, h + 0.15, 0.37, 0.55, 0.221, 0.4, fur);
+    b(0, h + 0.019, 0.62, 0.46, 0.077, 0.46, "#c4382d");
+    b(0, h - 0.064, 0.89, 0.115, 0.13, 0.07, gold);
+  }
 }
+function pedestrian(n, t) {
+  const swing = sin(t * 6 + n * 2) * 0.25;
+  Y = 0.115;
+  face("#1b193b55", ...ring(0, 0.01, 0, 0.33, 0.44));
+  for (const s of [-1, 1]) {
+    line(s * 0.09, 0.86, 0, s * 0.12, 0.09, s * swing, 0.147, "#29324a");
+    box(s * 0.12, 0.012, s * swing, 0.16, 0.115, 0.245, black);
+    line(s * 0.207, 1.328, 0, s * 0.245, 0.83, -s * swing, 0.099, "#ad6944");
+  }
+  box(
+    0,
+    0.736,
+    0,
+    0.393,
+    0.673,
+    0.312,
+    ["#e46640", "#f9bd47", "#059e93", "#f2ebd3"][n % 4],
+  );
+  box(0, 1.41, 0, 0.284, 0.347, 0.29, "#ac6548");
+  box(0, 1.677, -0.035, 0.31, 0.123, 0.32, "#2a2028");
+  Y = 0;
+}
+// The rig travels forward on the road centre only. Steering and impacts
+// change vehicle poses, never the vanishing point, lane width or horizon.
 function row(z, y, x) {
-  return [roadX(z) + x, y, z + offset];
+  return [x, y, z + offset];
 }
 function stripe(x, u, y, z, d, color) {
   face(
@@ -478,7 +616,7 @@ function stripe(x, u, y, z, d, color) {
     ...row(d, y, x),
   );
 }
-export function render(canvas, p, drivers, i, m, lite, tm, cam) {
+export function render(canvas, p, drivers, i, m, lite, tm) {
   ctx = canvas.getContext("2d");
   W = canvas.clientWidth;
   H = canvas.clientHeight;
@@ -492,19 +630,10 @@ export function render(canvas, p, drivers, i, m, lite, tm, cam) {
     canvas.height = Math.round(H * scale);
   }
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  offset = 8.72 - (0.78 * (p.v - cam.v)) / 12 + (p.boost ? 0.19 : 0);
-  station = p.z;
-  city = i;
-  frequency = 52 - i * 3;
-  origin = axis(station);
-  grade = axis(station + 0.5) - axis(station - 0.5);
-  const shake = cam.hit * 6;
-  ctx.translate(shake * sin(tm * 0.73), shake * cos(tm * 0.54));
-  eye = 3.58 + 0.15 * (cam.v / 28) + 0.018 * sin(p.z * 1.4);
-  F = min(H * 0.94, W * 1.19);
-  horizon = H * (W < H ? 0.397 : 0.326);
-  camX = cam.x;
-  bend = curve(p.z, i);
+  offset = 8.72;
+  F = min(H * 0.94, W * 0.555);
+  horizon = H * (W < H ? 0.39 : 0.31);
+  eye = min(7.6, (H * (W < H ? 0.297 : 0.405) * offset) / F);
   let light = ["#ffe1b6", "#ccd6de", "#ffdab4", "#cd8eac", "#ffb167"][i];
   sky = ctx.createLinearGradient(0, 0, 0, horizon);
   sky.addColorStop(
@@ -534,9 +663,9 @@ export function render(canvas, p, drivers, i, m, lite, tm, cam) {
   ctx.fillRect(0, horizon, W, H);
   pose(0, 0, 0);
   // Distant towers and domes
-  pose(-camX, 0, 0);
+
   for (let j = -26; j <= 26; j++) {
-    const x = j * 10 - p.z * 0.009,
+    const x = j * 10,
       h = 8 + abs(sin(j * 23.31)) * 17;
     if (i === 4 && j >= 0) continue;
     box(
@@ -570,7 +699,9 @@ export function render(canvas, p, drivers, i, m, lite, tm, cam) {
       if (n % 2) stripe(s * 1.76, s * 1.87, 0.01, z, d, white);
       if (!low) stripe(s * 4, s * 4.19, 0, z, d, "#0000000d");
     }
-    if (n % 4 === 0) stripe(-6, 2, 0, z, z + 1.05, "#17182933");
+    if (n % 37 === 9)
+      for (let k = -5; k < 6; k++)
+        stripe(k - 0.34, k + 0.31, 0.012, z, z + 2.66, "#fff6cf72");
   }
   let objects = [];
   function add(x, d, fn, a = 0) {
@@ -604,17 +735,7 @@ export function render(canvas, p, drivers, i, m, lite, tm, cam) {
           box(s * 6.21, 0, 0, 0.105, 7, 0.105, "#423a3a");
           line(s * 6.21, 6.97, 0, s * 5, 7.3, 0, 0.09, steel);
           box(s * 5, 7.2, 0, 0.62, 0.15, 0.34, white);
-          if (d > 7)
-            line(
-              s * 6.21,
-              6.4,
-              0,
-              s * 6.21 + roadX(d + 33) - roadX(d),
-              6.4,
-              33,
-              0.035,
-              black,
-            );
+          if (d > 7) line(s * 6.21, 6.4, 0, s * 6.21, 6.4, 33, 0.035, black);
         }
         if (i === 1 || i === 3 || n % 9 !== 0) return;
         for (let j = -10; j < 10; j++) {
@@ -673,6 +794,27 @@ export function render(canvas, p, drivers, i, m, lite, tm, cam) {
         text(stops[i][j % 3], -4.69, 4.96, -0.13, 0.59, white, 3.96);
       });
   }
+  const time = p.t / 30;
+  for (const a of traffic(p.z, p.t, i)) {
+    const d = a.z - p.z;
+    if (d < -2.3) continue;
+    add(
+      a.x * 5.6,
+      d,
+      () => (a.v ? cab(a, i) : animal(a, time)),
+      a.v ? 0 : Math.atan2(a.dir * 5, 0.45),
+    );
+  }
+  if (!low) {
+    for (
+      let k = Math.max(0, Math.floor((p.z - time) / 18));
+      k * 18 + time < p.z + 92;
+      k++
+    ) {
+      const side = (k + i) % 2 ? 1 : -1;
+      add(side * 7.24, 18 * k + time - p.z, () => pedestrian(k, time));
+    }
+  }
   let labels = [];
   for (let [j, a] of drivers.entries()) {
     let d = a.self ? 0 : (a.display ?? a.p.z) - p.z;
@@ -683,7 +825,10 @@ export function render(canvas, p, drivers, i, m, lite, tm, cam) {
       d,
       () => {
         if (a.self) {
-          Y += 0.013 * sin(p.z * 2) + 0.005 * sin(tm * 0.04);
+          Y +=
+            0.055 * p.impact * abs(sin(tm * 0.022)) +
+            0.013 * sin(p.z * 2) +
+            0.005 * sin(tm * 0.04);
           if (p.drift || (p.brake && p.v > 8))
             for (let s of [-1, 1])
               face(
@@ -718,14 +863,14 @@ export function render(canvas, p, drivers, i, m, lite, tm, cam) {
         }
         auto(paints[a.paint], a.p.z * 3, a.p.boost, a.p.brake, d < 19);
         if (!a.self && d > 2 && d < 58)
-          labels.push([...point(0, 2.27, 0), a.name]);
+          labels.push([...point(0, 2.27, 0), j + 1 + "  " + a.name]);
       },
-      (a.p.yaw || 0) + bend * d * 0.0044,
+      a.p.yaw || 0,
     );
   }
   objects.sort((a, b) => b.d - a.d);
   for (let o of objects) {
-    pose(roadX(o.d) + o.x, 0, offset + o.d, o.a);
+    pose(o.x, 0, offset + o.d, o.a);
     ctx.globalAlpha = 1 - max(0, o.d - 45) / 110;
     o.fn();
     ctx.globalAlpha = 1;
@@ -1328,5 +1473,127 @@ function district(side, j, i, n) {
     box(-6.65, 0, 0, 0.74, 6, 0.89, "#756c83");
     box(-6.46, 5.9, 0, 3.7, 0.83, 11.1, "#9d96ae");
     box(-6.46, 6.52, 0, 3.9, 0.15, 11.1, "#d663ff");
+  }
+}
+
+// Road-strip map. The centre magnifies close battles, while the ends
+// compress long gaps so that even a distant leader stays on the map.
+export function markers(drivers, p, w, h) {
+  const size = h < 50 ? 6.3 : 7.6;
+  const xAt = (dz) =>
+    w / 2 + ((w / 2 - 12) * Math.asinh(dz / 6)) / Math.asinh(3000 / 6);
+  const yAt = (lane) =>
+    max(size + 2, min(h - size - 2, h / 2 + lane * (h / 2 - 6)));
+  const ordered = drivers
+    .map((a, j) => ({ ...a, num: j + 1 }))
+    .filter((a) => !a.stale && !a.p.out)
+    .sort(
+      (a, b) =>
+        Number(!!b.self) - Number(!!a.self) ||
+        abs(a.p.z - p.z) - abs(b.p.z - p.z),
+    );
+  const marks = [];
+  for (const a of ordered) {
+    const x = xAt(a.p.z - p.z),
+      y = yAt(a.p.x);
+    let best = null,
+      cost = Infinity;
+    for (let k = 0; k <= 8; k++) {
+      for (const s of k ? [1, -1] : [1]) {
+        const u = x + k * s * (size * 2 + 1);
+        if (u < size + 1 || u > w - size - 1) continue;
+        for (const v of [y, h / 2, size + 2, h - size - 2]) {
+          if (
+            marks.some(
+              (b) => (b.x - u) ** 2 + (b.y - v) ** 2 < (2 * size + 1) ** 2,
+            )
+          )
+            continue;
+          let dist = (u - x) ** 2 + (v - y) ** 2;
+          if (dist < cost) {
+            best = { x: u, y: v };
+            cost = dist;
+          }
+        }
+      }
+      if (best) break;
+    }
+    marks.push({ ...a, ...(best || { x, y }) });
+  }
+  return { marks, xAt, yAt, size };
+}
+export function minimap(el, drivers, p, i, m) {
+  const c = el.getContext("2d"),
+    w = el.clientWidth,
+    h = el.clientHeight;
+  if (!w || !h) return;
+  const dpr = min(devicePixelRatio, 2);
+  if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
+    el.width = Math.round(w * dpr);
+    el.height = Math.round(h * dpr);
+  }
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = "#0b172a";
+  c.fillRect(0, 0, w, h);
+  const { marks, xAt, yAt, size } = markers(drivers, p, w, h);
+  c.fillStyle = "#263850";
+  c.fillRect(0, 3, w, h - 6);
+  c.fillStyle = "#8293ac";
+  for (let y of [2, h - 3]) c.fillRect(0, y, w, 1);
+  c.fillStyle = "#55677e";
+  for (let s of [-1, 1])
+    for (let x = 4; x < w; x += 14) c.fillRect(x, yAt(s * 0.348), 8, 1);
+  const end = fares(m) ? Infinity : length(i) - p.z;
+  if (end <= 700) {
+    for (let k = 0; k < 2; k++)
+      for (let y = 0; y < h; y += 5) {
+        c.fillStyle = (y / 5 + k) % 2 ? "#f0efde" : "#060b14";
+        c.fillRect(xAt(end) + k * 5 - 4, y, 5, 5);
+      }
+  }
+  for (const a of traffic(p.z, p.t, i, 24, 125)) {
+    if (a.z - p.z > end || abs(a.x) > 1.03) continue;
+    const u = xAt(a.z - p.z),
+      v = yAt(a.x);
+    c.fillStyle = "#ff8b52";
+    if (marks.some((b) => Math.hypot(b.x - u, b.y - v) < size + 4)) {
+      c.fillRect(u - 4, a.x > 0 ? h - 4 : 0, 8, 4);
+      continue;
+    }
+    if (a.v) c.fillRect(u - 5, v - 3, 10, 6);
+    else {
+      c.beginPath();
+      c.moveTo(u, v - 5);
+      c.lineTo(u + 5, v + 4);
+      c.lineTo(u - 5, v + 4);
+      c.closePath();
+      c.fill();
+    }
+  }
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.font = "bold " + (size < 7 ? 10 : 11) + "px Arial";
+  for (const a of marks.reverse()) {
+    const { x, y } = a;
+    c.beginPath();
+    c.fillStyle = a.self ? "#ffdf32" : "#fbffff";
+    if (a.self) {
+      c.moveTo(x + size + 4, y);
+      c.lineTo(x - size - 2, y - size - 2);
+      c.lineTo(x - size + 1, y);
+      c.lineTo(x - size - 2, y + size + 2);
+      c.closePath();
+    } else c.arc(x, y, size, 0, TAU);
+    c.strokeStyle = "#061120";
+    c.lineWidth = 3;
+    c.stroke();
+    c.fill();
+    if (!a.self) {
+      c.strokeStyle = paints[a.paint];
+      c.lineWidth = 1.8;
+      c.stroke();
+      c.fillStyle = "#061120";
+      c.fillText(String(a.num), x, y + 0.4);
+    }
   }
 }

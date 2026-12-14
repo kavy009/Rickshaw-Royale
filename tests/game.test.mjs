@@ -307,3 +307,135 @@ test("all five city render paths, phone and desktop, garage and effects use fini
     delete globalThis.devicePixelRatio;
   }
 });
+
+import { traffic } from "../public/sim.mjs";
+import { markers, minimap } from "../public/draw.mjs";
+
+test("every city replays civilian traffic from race ticks and leaves room to pass", () => {
+  for (let i = 0; i < 5; i++) {
+    const kinds = new Set();
+    for (let t = 0; t < 3600; t += 83) {
+      const z = t * 0.8;
+      const entries = traffic(z, t, i);
+      assert.deepEqual(
+        entries,
+        traffic(z, t, i, 45, 198).filter((a) => a.z >= z - 6 && a.z <= z + 146),
+      );
+      for (const a of entries) {
+        kinds.add(a.kind);
+        const cluster = entries.filter((b) => Math.abs(b.z - a.z) <= 6);
+        assert(
+          [-0.68, 0, 0.68].some((x) =>
+            cluster.every((b) => Math.abs(b.x - x) > b.width),
+          ),
+        );
+      }
+    }
+    assert.deepEqual(kinds, new Set(["taxi", "cow", "car", "dog"]));
+  }
+});
+test("a moving cab takes speed off a rear impact but a different lane is clear", () => {
+  const p = { ...initial(), x: -0.635, z: 54.4, v: 26 },
+    other = { ...p, x: 0 };
+  assert.equal(tick(p, 16, 0, 0), "Taxi!");
+  tick(other, 16, 0, 0);
+  assert(p.v < 7.5 && other.v > 25);
+  assert(p.z <= 58.25 - 3.43 && p.hits === 1);
+});
+test("animal avoidance brakes once and lets the player continue", () => {
+  for (const i of [0, 1]) {
+    const dir = i === 0 ? 1 : -1;
+    const p = { ...initial(), x: dir * 0.75, z: 109, v: 25 };
+    let alerts = [];
+    for (let j = 0; j < 75; j++) {
+      const event = tick(p, 16, i, 0);
+      if (event) alerts.push(event);
+    }
+    assert.equal(alerts.filter((s) => s.startsWith("Braking")).length, 1);
+    assert(p.z > 117 && p.x * dir < 0.53);
+  }
+});
+test("neutral steering holds the lane without centre pull or sideways drift", () => {
+  for (let i = 0; i < 5; i++) {
+    const p = { ...initial(), x: 0.26 };
+    for (let t = 0; t < 94; t++) tick(p, 16, i, 0);
+    assert.equal(p.x, 0.26);
+  }
+});
+test("steering and boosting move the auto but keep road and curbs pixel-locked", () => {
+  globalThis.devicePixelRatio = 1;
+  try {
+    const capture = (x, boost) => {
+      let path = [],
+        road = [],
+        car = [];
+      const ctx = new Proxy(
+        {
+          beginPath() {
+            path = [];
+          },
+          lineTo(a, b) {
+            path.push([a, b]);
+          },
+          fill() {
+            if (["#494854", "#ffce63", "#c4ae99"].includes(this.fillStyle))
+              road.push(path);
+            if (this.fillStyle === "#00af6e") car.push(path);
+          },
+        },
+        { get: (o, k) => o[k] ?? (() => ({ addColorStop() {} })) },
+      );
+      let p = { ...initial(), x, z: 17, boost, v: boost ? 40 : 17 };
+      render(
+        { clientWidth: 1366, clientHeight: 768, getContext: () => ctx },
+        p,
+        [{ p, self: true, paint: 0 }],
+        0,
+        0,
+        false,
+        800,
+      );
+      return { road, car };
+    };
+    let a = capture(-0.65, false),
+      b = capture(0.65, true);
+    assert(a.road.length > 100 && a.car.length > 0);
+    assert.deepEqual(a.road, b.road);
+    assert.notDeepEqual(a.car, b.car);
+  } finally {
+    delete globalThis.devicePixelRatio;
+  }
+});
+test("map shows eight unique markers, preserves left and right, flags out and offline", () => {
+  globalThis.devicePixelRatio = 1;
+  try {
+    for (const [w, h] of [
+      [239, 45],
+      [375, 37],
+      [610, 52],
+    ]) {
+      const players = grid().map((p, j) => ({ p, self: j === 0, paint: j }));
+      const me = players[0].p;
+      let { marks, xAt, yAt } = markers(players, me, w, h);
+      assert.equal(marks.length, 8);
+      assert(xAt(-100) < xAt(0) && xAt(20) > xAt(0));
+      assert(yAt(-0.5) < yAt(0.5));
+      for (const a of marks)
+        for (const b of marks)
+          if (a !== b) assert(Math.hypot(a.x - b.x, a.y - b.y) > 12);
+      const ctx = new Proxy({}, { get: (o, k) => o[k] ?? (() => {}) });
+      minimap(
+        { clientWidth: w, clientHeight: h, getContext: () => ctx },
+        players,
+        me,
+        0,
+        0,
+      );
+      players[2].stale = true;
+      players[3].p.out = true;
+      assert.equal(markers(players, me, w, h).marks.length, 6);
+    }
+  } finally {
+    delete globalThis.devicePixelRatio;
+  }
+});

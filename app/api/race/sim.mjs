@@ -42,8 +42,116 @@ export function initial(j = 0) {
     drift: false,
   };
 }
-export const curve = (z, i) =>
-  Math.sin(z / (52 - i * 3) + i) * 0.67 + Math.sin(z / 97 + i) * 0.33;
+// Use race ticks rather than wall time so a checkpoint replay, the renderer
+// and all eight racers see exactly the same traffic. Query just the local cells.
+export function traffic(z, t, i, behind = 6, ahead = 146) {
+  const list = [],
+    time = t / 30,
+    side = i % 2 ? -1 : 1;
+  const first = 58 + 7.5 * time;
+  for (
+    let j = Math.max(0, Math.ceil((z - behind - first) / 119));
+    first + j * 119 <= z + ahead;
+    j++
+  ) {
+    const n = j + i;
+    list.push({
+      id: 2 * j,
+      kind: n % 3 === 1 ? "car" : "taxi",
+      z: first + j * 119,
+      x: n % 3 === 2 ? 0 : -side * 0.635,
+      v: 7.5,
+      width: 0.34,
+      depth: 3.43,
+      variant: n % 4,
+    });
+  }
+  for (
+    let j = Math.max(0, Math.ceil((z - behind - 113) / 181));
+    113 + j * 181 <= z + ahead;
+    j++
+  ) {
+    const dog = (j + i) % 2 === 1;
+    const phase = time * (dog ? 1.08 : 0.42) + j * 3.7 + i;
+    list.push({
+      id: 2 * j + 1,
+      kind: dog ? "dog" : "cow",
+      z: 113 + j * 181,
+      x: side * (0.9 - 0.255 * Math.cos(phase)),
+      dir: side * Math.sin(phase),
+      v: 0,
+      width: dog ? 0.26 : 0.354,
+      depth: dog ? 2 : 2.35,
+      variant: j % 3,
+    });
+  }
+  return list;
+}
+function avoidStreet(p, i, target) {
+  for (const a of traffic(p.z, p.t, i, 2, Math.max(13, p.v * 1.18))) {
+    if (
+      Math.abs(a.x - target) < a.width + 0.085 ||
+      Math.abs(a.x - p.x) < a.width + 0.05
+    ) {
+      if (Math.abs(a.x) < 0.2) return p.x < 0 ? -0.57 : 0.57;
+      return 0;
+    }
+  }
+  return target;
+}
+function streetContact(p, i, prev) {
+  for (const a of traffic(p.z, p.t, i, 4, 4 + p.v * 0.38)) {
+    const dz = a.z - p.z,
+      dx = p.x - a.x;
+    if (
+      Math.abs(dx) >= a.width ||
+      dz <= -a.depth ||
+      dz >= a.depth + (a.v === 0 ? p.v * 0.38 : 0)
+    )
+      continue;
+    const side = dx < 0 ? -1 : 1;
+    if (a.v === 0) {
+      if (p.v < 0.001) continue;
+      // Brake and divert around animals, leaving them unhurt.
+      const away = a.x < 0 ? 1 : -1;
+      // Limit steering correction per tick. Stop short of an animal if
+      // another racer squeezes us toward it before the lane is clear.
+      p.x += away * Math.min(0.04, a.width + 0.01 - dx * away);
+      p.vx = away * 0.85;
+      if (dz > 0 && dz < a.depth && prev <= a.z - a.depth) p.z = a.z - a.depth;
+      if (p.yielded !== a.id) {
+        p.v *= 0.48;
+        p.yielded = a.id;
+        p.combo = 0;
+        return a.kind === "dog" ? "Braking • dog" : "Braking • cow";
+      }
+    } else {
+      const impact = p.v - a.v;
+      if (prev <= a.z - a.depth + 0.02 && dz >= 0) {
+        p.z = a.z - a.depth;
+        p.v = Math.max(0, a.v - Math.max(0, impact) * 0.23);
+      } else {
+        const outside = a.x + side * (a.width + 0.005);
+        const away = Math.abs(outside) > 0.975 ? -side : side;
+        p.x = clamp(a.x + away * (a.width + 0.005), -0.975, 0.975);
+        p.vx = away * 0.36;
+      }
+      if (
+        (p.lastCar !== a.id || p.t - p.lastCarTick > 32) &&
+        Math.abs(impact) > 2
+      ) {
+        p.lastCar = a.id;
+        p.lastCarTick = p.t;
+        p.hits++;
+        p.combo = 0;
+        p.impact = 0.72;
+        p.v *= 0.8;
+        return a.kind === "taxi" ? "Taxi!" : "Traffic!";
+      }
+    }
+  }
+  return "";
+}
 export const clamp = (n, l, h) => Math.max(l, Math.min(h, n));
 export function item(n, i, m) {
   let r = (n * 137 + i * 73 + n * n * 19) % 101,
@@ -70,8 +178,7 @@ export function tick(p, key, i, m) {
   if (p.done) return;
   p.t++;
   let turn = (key & 2 ? 1 : 0) - (key & 1 ? 1 : 0),
-    brake = key & 4,
-    c = curve(p.z, i);
+    brake = key & 4;
 
   p.gas = !!(key & 16) && !brake;
   p.brake = !!brake;
@@ -97,11 +204,8 @@ export function tick(p, key, i, m) {
   if (!p.boost && p.v > 28 && p.gas) acc = -8;
   p.v = clamp(p.v + acc / 30, 0, p.boost ? 43 : 46);
   const speed = Math.min(1, p.v / 8);
-  const target =
-    (turn * (p.drift ? 1.65 : 1.16) -
-      (c * p.v) / 80 -
-      (turn ? 0 : p.x * 0.18)) *
-    speed;
+  // Neutral steering holds a lane. There is no camera or centring force.
+  const target = turn * (p.drift ? 1.65 : 1.16) * speed;
   p.vx += (target - p.vx) * (p.drift ? 0.14 : 0.23);
   p.x = clamp(p.x + p.vx / 30, -0.975, 0.975);
   if (Math.abs(p.x) >= 0.975) p.vx *= -0.18;
@@ -111,8 +215,8 @@ export function tick(p, key, i, m) {
     0.32;
   const prev = p.z;
   p.z += p.v / 30;
-  let n = Math.floor(p.z / 46),
-    event = "";
+  let event = streetContact(p, i, prev);
+  let n = Math.floor(p.z / 46);
   if (n > Math.floor(prev / 46)) {
     let a = item(n, i, m);
     if (
@@ -183,7 +287,7 @@ export function bot(p, i, m, j) {
   let target = bad ? (a.x === 0 ? (j % 2 ? 0.57 : -0.57) : 0) : a.x;
   if ((Math.floor(p.z / 46) * 7 + j * 5 + i) % 17 < j + 1)
     target = 0.57 * ((j % 3) - 1);
-  let d = target - p.x;
+  let d = avoidStreet(p, i, target) - p.x;
   return (
     16 |
     (d > 0.05 ? 2 : d < -0.05 ? 1 : 0) |
